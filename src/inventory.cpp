@@ -1,4 +1,6 @@
 #include "pantry/inventory.hpp"
+#include <algorithm>
+#include <cctype>
 #include <stdexcept>
 #include <string>
 
@@ -7,6 +9,16 @@ namespace {
 void check(sqlite3* db, int result, const char* operation) {
     if (result != SQLITE_OK && result != SQLITE_DONE && result != SQLITE_ROW)
         throw std::runtime_error(std::string(operation) + ": " + sqlite3_errmsg(db));
+}
+
+void exec(sqlite3* db, const char* sql, const char* operation) {
+    char* error = nullptr;
+    const int rc = sqlite3_exec(db, sql, nullptr, nullptr, &error);
+    if (rc != SQLITE_OK) {
+        const std::string message = error ? error : sqlite3_errmsg(db);
+        sqlite3_free(error);
+        throw std::runtime_error(std::string(operation) + ": " + message);
+    }
 }
 
 class Statement {
@@ -30,22 +42,65 @@ Inventory::Inventory(const std::string& database_path) {
         db_ = nullptr;
         throw std::runtime_error("open database: " + message);
     }
-    char* error = nullptr;
-    const int schema_rc = sqlite3_exec(db_,
-        "CREATE TABLE IF NOT EXISTS items (name TEXT PRIMARY KEY, quantity INTEGER, expires_on TEXT)",
-        nullptr, nullptr, &error);
-    if (schema_rc != SQLITE_OK) {
-        const std::string message = error ? error : sqlite3_errmsg(db_);
-        sqlite3_free(error);
+    try {
+        bool table_exists = false;
+        std::string normalized;
+        {
+            Statement existing(db_, "SELECT sql FROM sqlite_master WHERE type='table' AND name='items'");
+            const int inspect_rc = sqlite3_step(existing.get());
+            check(db_, inspect_rc, "inspect items table");
+            table_exists = inspect_rc == SQLITE_ROW;
+            if (table_exists) {
+                const auto* definition = reinterpret_cast<const char*>(sqlite3_column_text(existing.get(), 0));
+                normalized = definition ? definition : "";
+            }
+        }
+        if (!table_exists) {
+            exec(db_, "CREATE TABLE items (name TEXT COLLATE NOCASE PRIMARY KEY NOT NULL, "
+                      "quantity INTEGER NOT NULL CHECK (quantity >= 0), expires_on TEXT NOT NULL)",
+                 "create items table");
+        } else {
+            normalized.erase(std::remove_if(normalized.begin(), normalized.end(),
+                [](unsigned char c) { return std::isspace(c); }), normalized.end());
+            std::ranges::transform(normalized, normalized.begin(),
+                [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            const bool current = normalized.find("collatenocase") != std::string::npos &&
+                normalized.find("quantityintegernotnullcheck(quantity>=0)") != std::string::npos &&
+                normalized.find("expires_ontextnotnull") != std::string::npos;
+            if (!current) {
+                exec(db_, "BEGIN IMMEDIATE", "begin schema migration");
+                try {
+                    exec(db_, "CREATE TABLE items_new (name TEXT COLLATE NOCASE PRIMARY KEY NOT NULL, "
+                              "quantity INTEGER NOT NULL CHECK (quantity >= 0), expires_on TEXT NOT NULL)",
+                         "create migrated items table");
+                    exec(db_, "INSERT INTO items_new(name, quantity, expires_on) "
+                              "SELECT name, quantity, expires_on FROM items", "copy items during migration");
+                    exec(db_, "DROP TABLE items", "replace old items table");
+                    exec(db_, "ALTER TABLE items_new RENAME TO items", "finish items migration");
+                    exec(db_, "COMMIT", "commit schema migration");
+                } catch (...) {
+                    sqlite3_exec(db_, "ROLLBACK", nullptr, nullptr, nullptr);
+                    throw;
+                }
+            }
+        }
+    } catch (...) {
         sqlite3_close(db_);
         db_ = nullptr;
-        throw std::runtime_error("create items table: " + message);
+        throw;
     }
 }
 
 Inventory::~Inventory() { if (db_) sqlite3_close(db_); }
 
 void Inventory::upsert(Item item) {
+    const auto first = std::find_if_not(item.name.begin(), item.name.end(),
+        [](unsigned char c) { return std::isspace(c); });
+    const auto last = std::find_if_not(item.name.rbegin(), item.name.rend(),
+        [](unsigned char c) { return std::isspace(c); }).base();
+    if (first >= last) throw std::invalid_argument("item name must not be empty");
+    item.name = std::string(first, last);
+    if (item.quantity < 0) throw std::invalid_argument("quantity must be non-negative");
     Statement stmt(db_, "INSERT INTO items(name, quantity, expires_on) VALUES(?, ?, ?) "
                         "ON CONFLICT(name) DO UPDATE SET quantity=excluded.quantity, expires_on=excluded.expires_on");
     check(db_, sqlite3_bind_text(stmt.get(), 1, item.name.c_str(), -1, SQLITE_TRANSIENT), "bind item name");
