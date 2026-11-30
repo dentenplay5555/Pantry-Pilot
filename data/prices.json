@@ -1,0 +1,18 @@
+{
+  "prices": [
+    {"name":"egg","pack_size":10,"satang_per_pack":6500,"updated_on":"2026-11-27"},
+    {"name":"rice","pack_size":1000,"satang_per_pack":5000,"updated_on":"2026-11-27"},
+    {"name":"chicken","pack_size":500,"satang_per_pack":7500,"updated_on":"2026-11-27"},
+    {"name":"oil","pack_size":1000,"satang_per_pack":5900,"updated_on":"2026-11-27"},
+    {"name":"garlic","pack_size":100,"satang_per_pack":2500,"updated_on":"2026-11-27"},
+    {"name":"tofu","pack_size":300,"satang_per_pack":1800,"updated_on":"2026-11-27"},
+    {"name":"vegetables","pack_size":500,"satang_per_pack":3500,"updated_on":"2026-11-27"},
+    {"name":"milk","pack_size":1000,"satang_per_pack":4500,"updated_on":"2026-11-27"},
+    {"name":"potato","pack_size":1000,"satang_per_pack":4000,"updated_on":"2026-11-27"},
+    {"name":"bread","pack_size":10,"satang_per_pack":3500,"updated_on":"2026-11-27"},
+    {"name":"onion","pack_size":500,"satang_per_pack":3000,"updated_on":"2026-11-27"},
+    {"name":"pasta","pack_size":500,"satang_per_pack":3900,"updated_on":"2026-11-27"},
+    {"name":"tomato","pack_size":500,"satang_per_pack":4500,"updated_on":"2026-11-27"},
+    {"name":"water","pack_size":1000,"satang_per_pack":0,"updated_on":"2026-11-27"}
+  ]
+}

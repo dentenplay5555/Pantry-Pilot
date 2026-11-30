@@ -1,1 +1,29 @@
-{ "recipes": [ { "name": "ไข่เจียว", "ingredients": [ { "name": "egg", "quantity": 2 } ] } ] }
+{
+  "units": {
+    "egg":"piece", "rice":"g", "chicken":"g", "oil":"ml", "garlic":"g",
+    "water":"ml", "tofu":"g", "vegetables":"g", "milk":"ml", "potato":"g",
+    "bread":"piece", "pasta":"g", "tomato":"g", "onion":"g"
+  },
+  "recipes": [
+    {"name":"ไข่เจียว","ingredients":[{"name":"egg","quantity":2},{"name":"oil","quantity":10}]},
+    {"name":"ไข่ต้ม","ingredients":[{"name":"egg","quantity":2}]},
+    {"name":"ข้าวผัดไข่","ingredients":[{"name":"rice","quantity":200},{"name":"egg","quantity":1},{"name":"oil","quantity":10}]},
+    {"name":"ข้าวผัดไก่","ingredients":[{"name":"rice","quantity":200},{"name":"chicken","quantity":120},{"name":"oil","quantity":10}]},
+    {"name":"ไก่ผัดกระเทียม","ingredients":[{"name":"chicken","quantity":150},{"name":"garlic","quantity":10},{"name":"oil","quantity":10}]},
+    {"name":"ต้มจืดเต้าหู้ไข่","ingredients":[{"name":"tofu","quantity":100},{"name":"egg","quantity":1},{"name":"water","quantity":300}]},
+    {"name":"ข้าวต้มไก่","ingredients":[{"name":"rice","quantity":100},{"name":"chicken","quantity":100},{"name":"water","quantity":400}]},
+    {"name":"ผัดผัก","ingredients":[{"name":"vegetables","quantity":150},{"name":"garlic","quantity":10},{"name":"oil","quantity":10}]},
+    {"name":"ไข่คน","ingredients":[{"name":"egg","quantity":2},{"name":"milk","quantity":30},{"name":"oil","quantity":5}]},
+    {"name":"ซุปมันฝรั่ง","ingredients":[{"name":"potato","quantity":200},{"name":"milk","quantity":100},{"name":"water","quantity":200}]},
+    {"name":"แซนด์วิชไข่","ingredients":[{"name":"bread","quantity":2},{"name":"egg","quantity":1}]},
+    {"name":"ไก่อบมันฝรั่ง","ingredients":[{"name":"chicken","quantity":150},{"name":"potato","quantity":150},{"name":"oil","quantity":10}]},
+    {"name":"ข้าวหน้าไก่","ingredients":[{"name":"rice","quantity":200},{"name":"chicken","quantity":120},{"name":"onion","quantity":30}]},
+    {"name":"มักกะโรนีผัดไข่","ingredients":[{"name":"pasta","quantity":100},{"name":"egg","quantity":1},{"name":"oil","quantity":10}]},
+    {"name":"พาสต้าไก่","ingredients":[{"name":"pasta","quantity":100},{"name":"chicken","quantity":100},{"name":"tomato","quantity":100}]},
+    {"name":"สลัดไข่","ingredients":[{"name":"egg","quantity":2},{"name":"vegetables","quantity":100}]},
+    {"name":"มันฝรั่งผัดไข่","ingredients":[{"name":"potato","quantity":150},{"name":"egg","quantity":1},{"name":"oil","quantity":10}]},
+    {"name":"เต้าหู้ผัดผัก","ingredients":[{"name":"tofu","quantity":120},{"name":"vegetables","quantity":100},{"name":"oil","quantity":10}]},
+    {"name":"ข้าวผัดผัก","ingredients":[{"name":"rice","quantity":200},{"name":"vegetables","quantity":100},{"name":"oil","quantity":10}]},
+    {"name":"ซุปไก่","ingredients":[{"name":"chicken","quantity":100},{"name":"potato","quantity":100},{"name":"water","quantity":350}]}
+  ]
+}

@@ -57,7 +57,7 @@ Inventory::Inventory(const std::string& database_path) {
         }
         if (!table_exists) {
             exec(db_, "CREATE TABLE items (name TEXT COLLATE NOCASE PRIMARY KEY NOT NULL, "
-                      "quantity INTEGER NOT NULL CHECK (quantity >= 0), expires_on TEXT NOT NULL)",
+                      "quantity INTEGER NOT NULL CHECK (quantity >= 0), expires_on TEXT NOT NULL, unit TEXT NOT NULL DEFAULT '')",
                  "create items table");
         } else {
             normalized.erase(std::remove_if(normalized.begin(), normalized.end(),
@@ -66,15 +66,18 @@ Inventory::Inventory(const std::string& database_path) {
                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
             const bool current = normalized.find("collatenocase") != std::string::npos &&
                 normalized.find("quantityintegernotnullcheck(quantity>=0)") != std::string::npos &&
-                normalized.find("expires_ontextnotnull") != std::string::npos;
+                normalized.find("expires_ontextnotnull") != std::string::npos &&
+                normalized.find("unittextnotnulldefault''") != std::string::npos;
             if (!current) {
+                const bool has_unit=normalized.find("unittext")!=std::string::npos;
                 exec(db_, "BEGIN IMMEDIATE", "begin schema migration");
                 try {
                     exec(db_, "CREATE TABLE items_new (name TEXT COLLATE NOCASE PRIMARY KEY NOT NULL, "
-                              "quantity INTEGER NOT NULL CHECK (quantity >= 0), expires_on TEXT NOT NULL)",
+                              "quantity INTEGER NOT NULL CHECK (quantity >= 0), expires_on TEXT NOT NULL, unit TEXT NOT NULL DEFAULT '')",
                          "create migrated items table");
-                    exec(db_, "INSERT INTO items_new(name, quantity, expires_on) "
-                              "SELECT name, quantity, expires_on FROM items", "copy items during migration");
+                    exec(db_, has_unit ? "INSERT INTO items_new(name, quantity, expires_on, unit) SELECT name, quantity, expires_on, unit FROM items" :
+                                         "INSERT INTO items_new(name, quantity, expires_on, unit) SELECT name, quantity, expires_on, '' FROM items",
+                         "copy items during migration");
                     exec(db_, "DROP TABLE items", "replace old items table");
                     exec(db_, "ALTER TABLE items_new RENAME TO items", "finish items migration");
                     exec(db_, "COMMIT", "commit schema migration");
@@ -84,6 +87,8 @@ Inventory::Inventory(const std::string& database_path) {
                 }
             }
         }
+        exec(db_, "CREATE TABLE IF NOT EXISTS ingredient_units (name TEXT COLLATE NOCASE PRIMARY KEY NOT NULL, base_unit TEXT NOT NULL CHECK(length(base_unit)>0))",
+             "create ingredient units table");
     } catch (...) {
         sqlite3_close(db_);
         db_ = nullptr;
@@ -101,11 +106,39 @@ void Inventory::upsert(Item item) {
     if (first >= last) throw std::invalid_argument("item name must not be empty");
     item.name = std::string(first, last);
     if (item.quantity < 0) throw std::invalid_argument("quantity must be non-negative");
-    Statement stmt(db_, "INSERT INTO items(name, quantity, expires_on) VALUES(?, ?, ?) "
-                        "ON CONFLICT(name) DO UPDATE SET quantity=excluded.quantity, expires_on=excluded.expires_on");
+    if (item.unit.find_first_not_of(" \t\r\n\f\v") == std::string::npos) item.unit.clear();
+    else {
+        const auto unit_first=std::find_if_not(item.unit.begin(),item.unit.end(),[](unsigned char c){return std::isspace(c);});
+        const auto unit_last=std::find_if_not(item.unit.rbegin(),item.unit.rend(),[](unsigned char c){return std::isspace(c);}).base();
+        item.unit=std::string(unit_first,unit_last);
+        Statement lookup(db_, "SELECT base_unit FROM ingredient_units WHERE name=?");
+        check(db_, sqlite3_bind_text(lookup.get(),1,item.name.c_str(),-1,SQLITE_TRANSIENT),"bind ingredient unit name");
+        const int unit_rc=sqlite3_step(lookup.get());
+        check(db_,unit_rc,"read ingredient unit");
+        if(unit_rc==SQLITE_ROW) {
+            const auto* current=reinterpret_cast<const char*>(sqlite3_column_text(lookup.get(),0));
+            if(current && std::string(current)!=item.unit) throw std::invalid_argument("base unit cannot change for an existing ingredient");
+        }
+        Statement save_unit(db_, "INSERT OR IGNORE INTO ingredient_units(name,base_unit) VALUES(?,?)");
+        check(db_,sqlite3_bind_text(save_unit.get(),1,item.name.c_str(),-1,SQLITE_TRANSIENT),"bind ingredient name");
+        check(db_,sqlite3_bind_text(save_unit.get(),2,item.unit.c_str(),-1,SQLITE_TRANSIENT),"bind ingredient unit");
+        check(db_,sqlite3_step(save_unit.get()),"save ingredient unit");
+    }
+    if(item.unit.empty()) {
+        Statement lookup(db_, "SELECT base_unit FROM ingredient_units WHERE name=?");
+        check(db_,sqlite3_bind_text(lookup.get(),1,item.name.c_str(),-1,SQLITE_TRANSIENT),"bind ingredient unit name");
+        const int rc=sqlite3_step(lookup.get()); check(db_,rc,"read ingredient unit");
+        if(rc==SQLITE_ROW) {
+            const auto* value=reinterpret_cast<const char*>(sqlite3_column_text(lookup.get(),0));
+            item.unit=value?value:"";
+        }
+    }
+    Statement stmt(db_, "INSERT INTO items(name, quantity, expires_on, unit) VALUES(?, ?, ?, ?) "
+                        "ON CONFLICT(name) DO UPDATE SET quantity=excluded.quantity, expires_on=excluded.expires_on, unit=excluded.unit");
     check(db_, sqlite3_bind_text(stmt.get(), 1, item.name.c_str(), -1, SQLITE_TRANSIENT), "bind item name");
     check(db_, sqlite3_bind_int64(stmt.get(), 2, item.quantity), "bind quantity");
     check(db_, sqlite3_bind_text(stmt.get(), 3, item.expires_on.c_str(), -1, SQLITE_TRANSIENT), "bind expiry");
+    check(db_, sqlite3_bind_text(stmt.get(), 4, item.unit.c_str(), -1, SQLITE_TRANSIENT), "bind item unit");
     check(db_, sqlite3_step(stmt.get()), "upsert item");
 }
 
@@ -117,13 +150,17 @@ bool Inventory::remove(std::string_view name) {
 }
 
 std::vector<Item> Inventory::by_expiry() const {
-    Statement stmt(db_, "SELECT name, quantity, expires_on FROM items ORDER BY expires_on ASC, name ASC");
+    Statement stmt(db_, "SELECT items.name, items.quantity, items.expires_on, "
+                        "COALESCE(NULLIF(items.unit,''), ingredient_units.base_unit, '') "
+                        "FROM items LEFT JOIN ingredient_units ON ingredient_units.name=items.name "
+                        "ORDER BY items.expires_on ASC, items.name ASC");
     std::vector<Item> out;
     int rc;
     while ((rc = sqlite3_step(stmt.get())) == SQLITE_ROW) {
         const auto* name = reinterpret_cast<const char*>(sqlite3_column_text(stmt.get(), 0));
         const auto* expiry = reinterpret_cast<const char*>(sqlite3_column_text(stmt.get(), 2));
-        out.push_back({name ? name : "", sqlite3_column_int64(stmt.get(), 1), expiry ? expiry : ""});
+        const auto* unit = reinterpret_cast<const char*>(sqlite3_column_text(stmt.get(), 3));
+        out.push_back({name ? name : "", sqlite3_column_int64(stmt.get(), 1), expiry ? expiry : "", unit ? unit : ""});
     }
     check(db_, rc, "list items");
     return out;

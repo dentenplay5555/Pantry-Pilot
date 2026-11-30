@@ -10,6 +10,7 @@ struct Item {
     std::string name;
     std::int64_t quantity = 0;
     std::string expires_on;  // YYYY-MM-DD
+    std::string unit;        // หน่วยฐาน เช่น g, ml, piece
 };
 
 struct Price {

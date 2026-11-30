@@ -1,19 +1,40 @@
 # PantryPilot
 
-    cmake -S . -B build && cmake --build build && ctest --test-dir build
+PantryPilot is a C++20 command-line pantry and meal planner. SQLite is the source of truth for inventory, prices, and recipes. JSON files seed recipes and example prices; imports are insert-only, so opening the app never replaces user-edited data.
 
-Fedora: sudo dnf install gcc-c++ cmake sqlite-devel json-devel catch-devel
+## Build
 
-ใช้ได้แล้ว: Inventory ผ่าน SQLite, PriceBook ในหน่วยความจำ, และคำสั่ง `item add | list | rm`
-ยังเป็น TODO: บันทึก PriceBook ลง SQLite, อ่าน seed, จับคู่เมนู, Greedy, วางแผนด้วย CP-SAT
+```sh
+cmake -S . -B build
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
 
-คำสั่งคลังของ:
+Dependencies: CMake 3.25+, a C++20 compiler, SQLite, nlohmann/json, and Catch2 v3. To enable CP-SAT, install the official OR-Tools C++ binary and configure with `-DORTOOLS_ROOT=/path/to/or-tools`. CMake detects `ortools::ortools`; without it, inventory, recipe matching, Greedy planning, and benchmarks still build, while `plan cpsat` reports that the solver is unavailable.
+
+Google's Linux binary guide lists Fedora 41 as its current Fedora build and only provides x86_64 archives. The Fedora 41 x86_64 binary was successfully built and run on this Fedora 44 x86_64 machine. See the [official installation guide](https://developers.google.com/optimization/install/cpp/binary_linux).
+
+## Commands
 
 ```sh
 ./build/pantry item add egg 6 2026-12-01
+./build/pantry item add saffron 5 2026-12-01 g
 ./build/pantry item list
 ./build/pantry item rm egg
+
+./build/pantry price list
+./build/pantry price set egg 10 7200
+
+./build/pantry recipe list
+./build/pantry recipe available
+
+./build/pantry plan greedy 3 30000 2026-12-01
+./build/pantry plan cpsat 3 30000 2026-12-01
+./build/pantry benchmark
 ```
 
-CLI ใช้ `pantry.db` ในโฟลเดอร์ปัจจุบัน หรือกำหนดไฟล์ฐานข้อมูลด้วย `PANTRY_DB=/path/to/pantry.db`.
-เมื่อเปิดฐานข้อมูลเดิม ตาราง `items` จะถูก migrate ให้บังคับชื่อไม่แยกตัวพิมพ์เล็กใหญ่และจำนวนต้องไม่ติดลบ โดยเก็บข้อมูลเดิมที่ถูกต้องไว้.
+Quantities use integer base units. Seed units are explicit: eggs and bread use pieces, solids use grams, and liquids use milliliters. Custom ingredients need the unit as the final `item add` argument. The unit is saved with the ingredient and cannot later be changed. Price pack sizes use that same base unit. Prices are integer satang per pack. `price set` records the current date and marks the price as user-confirmed. Unconfirmed seed values are labeled in `price list`; the planner can use them as estimates. Ingredients without a price can be used from stock but cannot be purchased.
+
+The planner uses one fixed serving size, one inventory expiry date per ingredient, consecutive daily meals, and no more than two uses of a recipe. Greedy picks the meal that consumes the most value from stock expiring during the requested window, then breaks ties by additional purchase cost. CP-SAT minimizes `C/B + W/W0` with integer cross-multiplication (`alpha = beta = 1`), omitting terms with zero denominators. It uses minimum pack count as a tie-breaker after the stated objective. `C` is purchase cost; `W` is the estimated value of inventory expiring during the plan that remains unused; `W0` is the estimated value of that expiring inventory. Newly purchased packs do not expire during the plan.
+
+`benchmark` runs five fixed scenarios and prints feasibility, cost, unused expiring-stock value, scaled objective, and runtime for each available planner. The default database is `pantry.db` in the working directory. Set `PANTRY_DB=/path/to/pantry.db` to select another file.

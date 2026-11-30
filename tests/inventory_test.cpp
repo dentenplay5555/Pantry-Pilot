@@ -1,9 +1,16 @@
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
+#include <chrono>
+#include <cstdio>
+#include <algorithm>
+#include <limits>
+#include <map>
 #include <stdexcept>
 #include <sqlite3.h>
 #include "pantry/inventory.hpp"
 #include "pantry/price_book.hpp"
+#include "pantry/recipe_matcher.hpp"
+#include "pantry/planner.hpp"
 
 TEST_CASE("items are ordered by expiry") {
     pantry::Inventory inv;
@@ -17,7 +24,7 @@ TEST_CASE("items persist after reopening the database") {
     std::filesystem::remove(path);
     {
         pantry::Inventory inv(path.string());
-        inv.upsert({"rice", 2500, "2027-01-15"});
+        inv.upsert({"rice", 2500, "2027-01-15", "g"});
     }
     {
         pantry::Inventory inv(path.string());
@@ -26,6 +33,23 @@ TEST_CASE("items persist after reopening the database") {
         CHECK(items[0].name == "rice");
         CHECK(items[0].quantity == 2500);
         CHECK(items[0].expires_on == "2027-01-15");
+        CHECK(items[0].unit == "g");
+    }
+    std::filesystem::remove(path);
+}
+
+TEST_CASE("ingredient base units persist and cannot be changed") {
+    const auto path=std::filesystem::temp_directory_path()/"pantry_units_test.db";
+    std::filesystem::remove(path);
+    {
+        pantry::Inventory inv(path.string());
+        inv.upsert({"flour",500,"2027-01-01","g"});
+        CHECK_THROWS_AS(inv.upsert({"flour",2,"2027-01-02","cup"}),std::invalid_argument);
+    }
+    {
+        pantry::Inventory inv(path.string());
+        REQUIRE(inv.by_expiry().size()==1);
+        CHECK(inv.by_expiry()[0].unit=="g");
     }
     std::filesystem::remove(path);
 }
@@ -75,4 +99,106 @@ TEST_CASE("seed never overwrites a user price") {
     REQUIRE_FALSE(book.seed_price({"egg", 10, 100, "2026-01-01"}));
     REQUIRE(book.find("egg")->satang_per_pack == 4500);
     REQUIRE_FALSE(book.set_user_price({"egg", 0, 1, "2026-11-27"}));
+}
+
+TEST_CASE("user prices persist and seed imports never replace them") {
+    const auto path = std::filesystem::temp_directory_path() / "pantry_price_persistence_test.db";
+    std::filesystem::remove(path);
+    {
+        pantry::PriceBook book(path.string());
+        pantry::load_price_seed(PANTRY_PRICE_SEED, book);
+        REQUIRE(book.find("egg"));
+        CHECK_FALSE(book.find("egg")->confirmed);
+        REQUIRE(book.set_user_price({"Egg", 12, 9900, "2026-11-30"}));
+        pantry::load_price_seed(PANTRY_PRICE_SEED, book);
+        CHECK(book.find("EGG")->satang_per_pack == 9900);
+        CHECK(book.find("egg")->confirmed);
+    }
+    {
+        pantry::PriceBook reopened(path.string());
+        REQUIRE(reopened.find("egg"));
+        CHECK(reopened.find("egg")->pack_size == 12);
+        CHECK(reopened.find("egg")->satang_per_pack == 9900);
+        CHECK(reopened.find("egg")->confirmed);
+    }
+    std::filesystem::remove(path);
+}
+
+TEST_CASE("recipe seed is imported into SQLite and recipes persist there") {
+    const auto path = std::filesystem::temp_directory_path() / "pantry_recipe_seed_test.db";
+    std::filesystem::remove(path);
+    const auto recipes = pantry::load_recipes(PANTRY_RECIPE_SEED, path.string());
+    REQUIRE(recipes.size() == 20);
+    const auto reopened = pantry::load_recipes(PANTRY_RECIPE_SEED, path.string());
+    CHECK(reopened.size() == 20);
+    CHECK(reopened.front().ingredients.size() > 0);
+    CHECK(pantry::ingredient_unit("egg",path.string())=="piece");
+    std::filesystem::remove(path);
+}
+
+TEST_CASE("recipe matching subtracts stock and ignores expired stock") {
+    using namespace std::chrono;
+    const auto today = year_month_day{floor<days>(system_clock::now())};
+    auto fmt=[](year_month_day d){ char out[11]; std::snprintf(out,sizeof(out),"%04d-%02u-%02u",int(d.year()),unsigned(d.month()),unsigned(d.day())); return std::string(out); };
+    const auto yesterday=fmt(year_month_day{sys_days{today}-days{1}});
+    const auto tomorrow=fmt(year_month_day{sys_days{today}+days{1}});
+    const auto missing=pantry::missing_for({"omelet",{{"egg",3}}},{{"egg",2,yesterday},{"EGG",1,tomorrow}});
+    REQUIRE(missing.size()==1);
+    CHECK(missing[0].name=="egg");
+    CHECK(missing[0].quantity==2);
+}
+
+TEST_CASE("Greedy planner chooses near-expiry stock and stays within budget") {
+    pantry::PriceBook prices;
+    REQUIRE(prices.set_user_price({"egg",10,5000,"2026-11-30"}));
+    REQUIRE(prices.set_user_price({"rice",1000,5000,"2026-11-30"}));
+    const std::vector<pantry::Recipe> recipes={
+        {"egg dish",{{"egg",1}}}, {"rice dish",{{"rice",1}}}
+    };
+    pantry::GreedyPlanner planner;
+    auto plan=planner.plan({3,10000,"2026-12-01"},{{"egg",1,"2026-12-01"},{"rice",3,"2026-12-20"}},recipes,prices);
+    REQUIRE(plan.feasible);
+    REQUIRE(plan.menus.size()==3);
+    CHECK(plan.menus.front()=="egg dish");
+    CHECK(plan.cost_satang==0);
+    CHECK(plan.waste_value_satang==0);
+    CHECK(plan.menus.size()<=3);
+}
+
+TEST_CASE("Greedy planner reports missing prices when a purchase is needed") {
+    pantry::PriceBook prices;
+    pantry::GreedyPlanner planner;
+    const auto plan=planner.plan({3,10000,"2026-12-01"},{},{{"salt dish",{{"salt",1}}}},prices);
+    CHECK_FALSE(plan.feasible);
+    REQUIRE(plan.unpriced_items.size()==1);
+    CHECK(plan.unpriced_items[0]=="salt");
+}
+
+TEST_CASE("integer objective scaling drops zero-denominator terms") {
+    CHECK(pantry::objective_scaled({3,0,"2026-12-01"},0,120,500)==120);
+    CHECK(pantry::objective_scaled({3,1000,"2026-12-01"},400,120,0)==400);
+    CHECK(pantry::objective_scaled({3,1000,"2026-12-01"},400,120,500)==400*500+120*1000);
+}
+
+TEST_CASE("CP-SAT matches brute force on a small menu instance") {
+    if (!pantry::cp_sat_available()) {
+        SUCCEED("CP-SAT integration is optional and OR-Tools is not installed");
+        return;
+    }
+    pantry::PriceBook prices;
+    REQUIRE(prices.set_user_price({"egg",10,5000,"2026-11-30"}));
+    REQUIRE(prices.set_user_price({"rice",10,4000,"2026-11-30"}));
+    const pantry::PlanRequest request{3,10000,"2026-12-01"};
+    const std::vector<pantry::Item> stock={{"egg",3,"2026-12-02"},{"rice",3,"2026-12-20"}};
+    const std::vector<pantry::Recipe> recipes={{"egg meal",{{"egg",1}}},{"rice meal",{{"rice",1}}}};
+    std::int64_t brute=std::numeric_limits<std::int64_t>::max();
+    for(int a=0;a<2;++a) for(int b=0;b<2;++b) for(int c=0;c<2;++c) {
+        const int eggs=a+b+c;
+        if(eggs>2) continue;
+        const auto wasted=std::max(0,3-eggs)*500;
+        brute=std::min(brute,pantry::objective_scaled(request,0,wasted,1500));
+    }
+    const auto plan=pantry::CpSatPlanner{}.plan(request,stock,recipes,prices);
+    REQUIRE(plan.feasible);
+    CHECK(plan.objective_scaled==brute);
 }
