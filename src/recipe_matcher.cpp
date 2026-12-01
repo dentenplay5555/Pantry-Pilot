@@ -1,4 +1,5 @@
 #include "pantry/recipe_matcher.hpp"
+#include "pantry/util.hpp"
 #include <chrono>
 #include <algorithm>
 #include <cctype>
@@ -18,10 +19,7 @@ std::string key(std::string value) {
 }
 
 std::vector<Ingredient> missing_for(const Recipe& recipe, const std::vector<Item>& stock) {
-    const auto today = std::chrono::year_month_day{std::chrono::floor<std::chrono::days>(std::chrono::system_clock::now())};
-    const std::string current = std::to_string(int(today.year())) + "-" +
-        (unsigned(today.month()) < 10 ? "0" : "") + std::to_string(unsigned(today.month())) + "-" +
-        (unsigned(today.day()) < 10 ? "0" : "") + std::to_string(unsigned(today.day()));
+    const std::string current = local_today();
     std::unordered_map<std::string, std::int64_t> available;
     for (const auto& item : stock)
         if (item.expires_on >= current) available[key(item.name)] += item.quantity;
@@ -133,7 +131,8 @@ std::vector<Recipe> load_recipes(const std::string& path, const std::string& dat
     }
 }
 
-std::string ingredient_unit(std::string_view name,const std::string& database_path) {
+std::string ingredient_unit(std::string_view raw_name,const std::string& database_path) {
+    const std::string name=trim(raw_name);
     sqlite3* db=nullptr;
     if(sqlite3_open(database_path.c_str(),&db)!=SQLITE_OK) {
         const std::string message=db?sqlite3_errmsg(db):"unable to allocate SQLite connection";
