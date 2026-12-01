@@ -7,6 +7,9 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(SQLite3 REQUIRED)
+if(NOT TARGET SQLite3::SQLite3)  # CMake < 4.3
+    add_library(SQLite3::SQLite3 ALIAS SQLite::SQLite3)
+endif()
 find_package(nlohmann_json REQUIRED)
 find_package(Catch2 3 REQUIRED)
 set(ORTOOLS_ROOT "" CACHE PATH "Prefix of the official OR-Tools C++ distribution")

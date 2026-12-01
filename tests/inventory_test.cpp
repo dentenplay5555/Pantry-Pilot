@@ -202,3 +202,30 @@ TEST_CASE("CP-SAT matches brute force on a small menu instance") {
     REQUIRE(plan.feasible);
     CHECK(plan.objective_scaled==brute);
 }
+
+TEST_CASE("remove and unit lookup ignore surrounding spaces") {
+    pantry::Inventory inv;
+    inv.upsert({" egg ", 6, "2026-12-10", "piece"});
+    CHECK(inv.remove("  EGG "));
+    CHECK(inv.by_expiry().empty());
+}
+
+TEST_CASE("a mistyped unit of a custom ingredient can be fixed after removal") {
+    pantry::Inventory inv;
+    inv.upsert({"saffron", 5, "2026-12-10", "gg"});
+    CHECK_THROWS_AS(inv.upsert({"saffron", 5, "2026-12-10", "g"}), std::invalid_argument);
+    REQUIRE(inv.remove("saffron"));
+    inv.upsert({"saffron", 5, "2026-12-10", "g"});
+    CHECK(inv.by_expiry().front().unit == "g");
+}
+
+TEST_CASE("waste value keeps fractions of a satang per unit") {
+    pantry::PriceBook prices;
+    REQUIRE(prices.set_user_price({"oil", 1000, 5900, "2026-12-01"}));
+    REQUIRE(prices.set_user_price({"egg", 10, 5000, "2026-12-01"}));
+    const auto plan = pantry::GreedyPlanner{}.plan(
+        {3, 100000, "2026-12-01"}, {{"oil", 1000, "2026-12-02", "ml"}},
+        {{"a", {{"egg", 1}}}, {"b", {{"egg", 2}}}}, prices);
+    REQUIRE(plan.feasible);
+    CHECK(plan.waste_value_satang == 5900);
+}

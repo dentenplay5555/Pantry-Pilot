@@ -1,4 +1,5 @@
 #include "pantry/inventory.hpp"
+#include "pantry/util.hpp"
 #include <algorithm>
 #include <cctype>
 #include <stdexcept>
@@ -142,11 +143,32 @@ void Inventory::upsert(Item item) {
     check(db_, sqlite3_step(stmt.get()), "upsert item");
 }
 
-bool Inventory::remove(std::string_view name) {
-    Statement stmt(db_, "DELETE FROM items WHERE name = ?");
-    check(db_, sqlite3_bind_text(stmt.get(), 1, name.data(), static_cast<int>(name.size()), SQLITE_TRANSIENT), "bind item name");
-    check(db_, sqlite3_step(stmt.get()), "remove item");
-    return sqlite3_changes(db_) > 0;
+bool Inventory::remove(std::string_view raw_name) {
+    const std::string name = trim(raw_name);
+    auto run = [&](const char* sql, const char* operation) {
+        Statement stmt(db_, sql);
+        check(db_, sqlite3_bind_text(stmt.get(), 1, name.c_str(), -1, SQLITE_TRANSIENT), "bind item name");
+        const int rc = sqlite3_step(stmt.get());
+        check(db_, rc, operation);
+        return rc;
+    };
+    run("DELETE FROM items WHERE name = ?", "remove item");
+    if (sqlite3_changes(db_) == 0) return false;
+
+    // ปลดหน่วยของวัตถุดิบที่ไม่มีสูตรหรือราคาอ้างถึง เพื่อให้แก้หน่วยที่พิมพ์ผิดได้
+    auto has_table = [&](const char* table) {
+        Statement stmt(db_, "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?");
+        check(db_, sqlite3_bind_text(stmt.get(), 1, table, -1, SQLITE_STATIC), "bind table name");
+        const int rc = sqlite3_step(stmt.get());
+        check(db_, rc, "inspect table");
+        return rc == SQLITE_ROW;
+    };
+    const bool in_recipe = has_table("recipe_ingredients") &&
+        run("SELECT 1 FROM recipe_ingredients WHERE name = ?", "check recipes") == SQLITE_ROW;
+    const bool priced = has_table("prices") &&
+        run("SELECT 1 FROM prices WHERE name = ?", "check prices") == SQLITE_ROW;
+    if (!in_recipe && !priced) run("DELETE FROM ingredient_units WHERE name = ?", "release unit");
+    return true;
 }
 
 std::vector<Item> Inventory::by_expiry() const {
