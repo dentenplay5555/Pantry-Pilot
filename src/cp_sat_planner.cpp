@@ -1,4 +1,5 @@
 #include "pantry/planner.hpp"
+#include "pantry/util.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cctype>
@@ -72,7 +73,7 @@ Plan CpSatPlanner::plan(const PlanRequest& request,const std::vector<Item>& stoc
     std::int64_t pack_count_bound=0;
     for(int i=0;i<(int)ingredients.size();++i) {
         auto p=prices.find(ingredients[i]);
-        if(p) { has_price[i]=true; pack_price[i]=p->satang_per_pack; pack_size[i]=p->pack_size; unit_value[i]=p->satang_per_pack/p->pack_size; }
+        if(p) { has_price[i]=true; pack_price[i]=p->satang_per_pack; pack_size[i]=p->pack_size; unit_value[i]=p->satang_per_pack*kValueScale/p->pack_size; }
         std::int64_t max_need=0;
         for(int r=0;r<(int)recipes.size();++r) max_need+=needs[r][ingredients[i]]*request.meals;
         std::int64_t max_packs=pack_size[i]>0 ? max_need/pack_size[i]+1 : 0;
@@ -105,8 +106,8 @@ Plan CpSatPlanner::plan(const PlanRequest& request,const std::vector<Item>& stoc
     }
     LinearExpr objective;
     LinearExpr primary;
-    if(request.budget_satang>0 && waste_pool>0) primary=waste*request.budget_satang+total_cost*waste_pool;
-    else if(request.budget_satang>0) primary=total_cost;
+    if(request.budget_satang>0 && waste_pool>0) primary=waste*request.budget_satang+total_cost*waste_pool; // ทั้งสองพจน์คูณ kValueScale
+    else if(request.budget_satang>0) primary=total_cost;  // พจน์เดียว ไม่ต้องปรับสเกล
     else if(waste_pool>0) primary=waste;
     LinearExpr pack_count;
     for(const auto& value:packs) pack_count+=value;
@@ -134,7 +135,8 @@ Plan CpSatPlanner::plan(const PlanRequest& request,const std::vector<Item>& stoc
         std::int64_t used=0; for(int m=0;m<request.meals;++m) used+=SolutionIntegerValue(response,from_stock[i][m]);
         out.waste_value_satang+=(stock_qty[ingredients[i]]-used)*unit_value[i];
     }
-    out.objective_scaled=objective_scaled(request,out.cost_satang,out.waste_value_satang,waste_pool);
+    out.waste_value_satang/=kValueScale;
+    out.objective_scaled=objective_scaled(request,out.cost_satang,out.waste_value_satang,waste_pool/kValueScale);
     return out;
 #endif
 }

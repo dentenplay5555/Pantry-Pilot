@@ -1,4 +1,5 @@
 #include "pantry/planner.hpp"
+#include "pantry/util.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -36,16 +37,16 @@ int day_distance(const std::string& from,const std::string& to) {
     if(!a.ok()||!b.ok())return std::numeric_limits<int>::max();
     return static_cast<int>((sys_days{b}-sys_days{a}).count());
 }
-std::int64_t unit_value(const PriceBook& prices, const std::string& ingredient) {
+std::int64_t scaled_unit_value(const PriceBook& prices, const std::string& ingredient) {
     const auto p=prices.find(ingredient);
-    return p && p->pack_size>0 ? p->satang_per_pack / p->pack_size : 0;
+    return p && p->pack_size>0 ? p->satang_per_pack * kValueScale / p->pack_size : 0;
 }
 std::int64_t pool_value(const PlanRequest& request,const std::vector<Item>& stock,const PriceBook& prices) {
     const std::string end=add_days(request.start_date,request.meals-1);
     std::int64_t total=0;
     for (const auto& item:stock) if (item.expires_on>=request.start_date && item.expires_on<=end)
-        total+=item.quantity*unit_value(prices,item.name);
-    return total;
+        total+=item.quantity*scaled_unit_value(prices,item.name);
+    return total/kValueScale;
 }
 }
 
@@ -84,7 +85,7 @@ Plan GreedyPlanner::plan(const PlanRequest& request,const std::vector<Item>& sto
                 const auto plan_end=add_days(request.start_date,request.meals-1);
                 if(old_valid && expiry[name]<=plan_end) {
                     const auto urgency=std::max(1,request.meals-day_distance(request.start_date,expiry[name]));
-                    score+=use_old*unit_value(prices,name)*urgency;
+                    score+=use_old*scaled_unit_value(prices,name)*urgency;
                 }
                 const auto from_bought=std::min(bought_left[name],need-use_old);
                 const auto remaining=need-use_old-from_bought;
@@ -117,7 +118,8 @@ Plan GreedyPlanner::plan(const PlanRequest& request,const std::vector<Item>& sto
     }
     const auto end=add_days(request.start_date,request.meals-1);
     for(const auto& item:stock) if(item.expires_on>=request.start_date && item.expires_on<=end)
-        result.waste_value_satang+=old_left[lower(item.name)]*unit_value(prices,item.name);
+        result.waste_value_satang+=old_left[lower(item.name)]*scaled_unit_value(prices,item.name);
+    result.waste_value_satang/=kValueScale;
     for(const auto& [name,count]:packs) result.packs_to_buy.push_back({name,count});
     result.objective_scaled=objective_scaled(request,result.cost_satang,result.waste_value_satang,pool_value(request,stock,prices));
     result.feasible=true;
