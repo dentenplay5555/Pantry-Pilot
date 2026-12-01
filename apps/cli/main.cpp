@@ -11,6 +11,7 @@
 #include "pantry/price_book.hpp"
 #include "pantry/recipe_matcher.hpp"
 #include "pantry/planner.hpp"
+#include "pantry/util.hpp"
 
 namespace {
 long long parse_integer(const char* value, bool positive = false) {
@@ -27,12 +28,6 @@ bool valid_date(const std::string& value) {
     auto parse=[](const char* b,const char* e,int& n){ auto [p,ec]=std::from_chars(b,e,n); return ec==std::errc{}&&p==e; };
     if (!parse(value.data(),value.data()+4,y)||!parse(value.data()+5,value.data()+7,m)||!parse(value.data()+8,value.data()+10,d)) return false;
     return std::chrono::year_month_day{std::chrono::year{y},std::chrono::month{static_cast<unsigned>(m)},std::chrono::day{static_cast<unsigned>(d)}}.ok();
-}
-std::string today() {
-    const auto date=std::chrono::year_month_day{std::chrono::floor<std::chrono::days>(std::chrono::system_clock::now())};
-    char result[11];
-    std::snprintf(result,sizeof(result),"%04d-%02u-%02u",int(date.year()),unsigned(date.month()),unsigned(date.day()));
-    return result;
 }
 std::string date_after(const std::string& value,int offset) {
     const auto date=std::chrono::year_month_day{std::chrono::year{std::stoi(value.substr(0,4))},
@@ -60,8 +55,8 @@ int main(int argc, char** argv) {
         if (group=="item") {
             pantry::Inventory inventory(db_path);
             if (action=="add" && (argc==6 || argc==7)) {
-                const std::string name=argv[3];
-                if (name.find_first_not_of(" \t\r\n\f\v")==std::string::npos) throw std::runtime_error("item name must not be empty");
+                const std::string name=pantry::trim(argv[3]);
+                if (name.empty()) throw std::runtime_error("item name must not be empty");
                 const auto qty=parse_integer(argv[4]);
                 if (!valid_date(argv[5])) throw std::runtime_error("expiry date must be a valid YYYY-MM-DD date");
                 const auto recipes=pantry::load_recipes(PANTRY_RECIPE_SEED,db_path);
@@ -73,15 +68,17 @@ int main(int argc, char** argv) {
                 (void)pantry::load_recipes(PANTRY_RECIPE_SEED,db_path);
                 for (const auto& item:inventory.by_expiry()) std::cout<<item.name<<'\t'<<item.quantity<<' '<<item.unit<<'\t'<<item.expires_on<<'\n';
             } else if (action=="rm" && argc==4) {
-                if (inventory.remove(argv[3])) std::cout<<"Removed "<<argv[3]<<'\n'; else std::cout<<"Not found: "<<argv[3]<<'\n';
+                const auto name=pantry::trim(argv[3]);
+                if (inventory.remove(name)) std::cout<<"Removed "<<name<<'\n'; else std::cout<<"Not found: "<<name<<'\n';
             } else { usage(); return 2; }
         } else if (group=="price") {
             pantry::PriceBook prices(db_path);
             (void)pantry::load_recipes(PANTRY_RECIPE_SEED,db_path);
             pantry::load_price_seed(PANTRY_PRICE_SEED,prices);
             if (action=="set" && argc==6) {
-                if(pantry::ingredient_unit(argv[3],db_path).empty()) throw std::runtime_error("add the ingredient with a base unit before setting its price");
-                pantry::Price p{argv[3],parse_integer(argv[4],true),parse_integer(argv[5]),today(),true};
+                const auto name=pantry::trim(argv[3]);
+                if(pantry::ingredient_unit(name,db_path).empty()) throw std::runtime_error("add the ingredient with a base unit before setting its price");
+                pantry::Price p{name,parse_integer(argv[4],true),parse_integer(argv[5]),pantry::local_today(),true};
                 if (!prices.set_user_price(p)) throw std::runtime_error("price must be non-negative and pack size positive");
                 std::cout<<"Saved price for "<<p.name<<" ("<<p.updated_on<<")\n";
             } else if (action=="list" && argc==3) {
@@ -130,7 +127,7 @@ int main(int argc, char** argv) {
             pantry::PriceBook prices(":memory:");
             pantry::load_price_seed(PANTRY_PRICE_SEED,prices);
             const auto recipes=pantry::load_recipes(PANTRY_RECIPE_SEED);
-            const auto start=today();
+            const auto start=pantry::local_today();
             const std::vector<std::pair<std::string,std::vector<pantry::Item>>> cases={
                 {"empty-stock",{}},
                 {"near-expiry",{{"egg",4,start},{"rice",400,start}}},
