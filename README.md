@@ -42,3 +42,10 @@ Quantities use integer base units. Seed units are explicit: eggs and bread use p
 The planner uses one fixed serving size, one inventory expiry date per ingredient, consecutive daily meals, and no more than two uses of a recipe. Greedy picks the meal that consumes the most value from stock expiring during the requested window, then breaks ties by additional purchase cost. CP-SAT minimizes `C/B + W/W0` with integer cross-multiplication (`alpha = beta = 1`), omitting terms with zero denominators. It uses minimum pack count as a tie-breaker after the stated objective. `C` is purchase cost; `W` is the estimated value of inventory expiring during the plan that remains unused; `W0` is the estimated value of that expiring inventory. Newly purchased packs do not expire during the plan.
 
 `benchmark` runs five fixed scenarios and prints feasibility, cost, unused expiring-stock value, scaled objective, and runtime for each available planner. The default database is `pantry.db` in the working directory. Set `PANTRY_DB=/path/to/pantry.db` to select another file.
+
+## Editing recipes
+
+    pantry recipe add "ขนมปังปิ้ง" bread=2 butter=10:g   # สร้างหรือแทนที่วัตถุดิบทั้งหมดของสูตร
+    pantry recipe rm "ขนมปังปิ้ง"
+
+วัตถุดิบที่ยังไม่มีหน่วยฐานต้องใส่ `:หน่วย` ตอนเพิ่มครั้งแรก หน่วยของวัตถุดิบที่มีหน่วยอยู่แล้วเปลี่ยนไม่ได้ สูตรที่ลบแล้ว seed จะไม่นำกลับมา ส่วน GUI เรียก `RecipeRepository::upsert_recipe` / `remove_recipe` ได้โดยตรง
