@@ -55,4 +55,45 @@ private:
     sqlite3_stmt* stmt_ = nullptr;
 };
 
+
+// BEGIN IMMEDIATE ... COMMIT; ถ้าไม่ได้ commit (เช่น throw) จะ ROLLBACK ให้เอง
+class Transaction {
+public:
+    explicit Transaction(sqlite3* db) : db_(db) { exec(db_, "BEGIN IMMEDIATE", "begin transaction"); }
+    ~Transaction() { if (!done_) sqlite3_exec(db_, "ROLLBACK", nullptr, nullptr, nullptr); }
+    Transaction(const Transaction&) = delete;
+    Transaction& operator=(const Transaction&) = delete;
+    void commit() {
+        exec(db_, "COMMIT", "commit transaction");
+        done_ = true;
+    }
+
+private:
+    sqlite3* db_;
+    bool done_ = false;
+};
+
+inline bool table_exists(sqlite3* db, const char* table) {
+    Statement stmt(db, "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?");
+    stmt.bind(1, table);
+    return stmt.step() == SQLITE_ROW;
+}
+
+inline bool row_exists(sqlite3* db, const char* sql, std::string_view name) {
+    Statement stmt(db, sql);
+    stmt.bind(1, name);
+    return stmt.step() == SQLITE_ROW;
+}
+
+// ลบหน่วยของวัตถุดิบที่ไม่มีสูตร ราคา หรือของในคลังอ้างถึงแล้ว เพื่อให้แก้หน่วยที่พิมพ์ผิดได้
+inline void release_unit_if_unused(sqlite3* db, std::string_view name) {
+    if (table_exists(db, "recipe_ingredients") &&
+        row_exists(db, "SELECT 1 FROM recipe_ingredients WHERE name = ?", name)) return;
+    if (table_exists(db, "prices") && row_exists(db, "SELECT 1 FROM prices WHERE name = ?", name)) return;
+    if (table_exists(db, "items") && row_exists(db, "SELECT 1 FROM items WHERE name = ?", name)) return;
+    Statement del(db, "DELETE FROM ingredient_units WHERE name = ?");
+    del.bind(1, name);
+    del.step();
+}
+
 }  // namespace pantry::sql

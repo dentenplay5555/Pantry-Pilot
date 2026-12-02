@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -56,6 +57,7 @@ void usage() {
     std::cerr << "Usage:\n  pantry item add <name> <quantity> <YYYY-MM-DD> [base-unit] | list | rm <name>\n"
               << "  pantry price set <name> <pack-size> <satang-per-pack>\n  pantry price list\n"
               << "  pantry recipe list | available\n"
+              << "  pantry recipe add <name> <ingredient=quantity[:unit]>... | rm <name>\n"
               << "  pantry plan <greedy|cpsat> <days:3-7> <budget-satang> <start-date>\n"
               << "  pantry benchmark\n";
 }
@@ -96,6 +98,29 @@ int main(int argc, char** argv) {
             } else if (action=="list" && argc==3) {
                 for (const auto& p:prices.all()) std::cout<<p.name<<'\t'<<p.pack_size<<' '<<recipes.unit_of(p.name)<<"/pack\t"<<p.satang_per_pack<<" satang\t"<<p.updated_on<<'\t'<<(p.confirmed?"user price":"unconfirmed sample")<<'\n';
             } else { usage(); return 2; }
+        } else if (group=="recipe" && action=="add" && argc>=5) {
+            // pantry recipe add <name> <ingredient=quantity[:unit]>...  (วัตถุดิบใหม่ต้องใส่ :unit)
+            pantry::RecipeRepository repository(db_path);
+            pantry::Recipe recipe{pantry::trim(argv[3]),{}};
+            std::map<std::string,std::string> units;
+            for (int i=4;i<argc;++i) {
+                const std::string arg=argv[i];
+                const auto eq=arg.find('=');
+                if (eq==std::string::npos) throw std::runtime_error("ingredient must look like name=quantity or name=quantity:unit: "+arg);
+                const auto name=pantry::trim(arg.substr(0,eq));
+                std::string amount=arg.substr(eq+1);
+                if (const auto colon=amount.find(':'); colon!=std::string::npos) {
+                    units[name]=amount.substr(colon+1);
+                    amount.resize(colon);
+                }
+                recipe.ingredients.push_back({name,parse_integer(pantry::trim(amount).c_str(),true)});
+            }
+            const bool created=repository.upsert_recipe(recipe,units);
+            std::cout<<(created?"Added recipe ":"Updated recipe ")<<recipe.name<<'\n';
+        } else if (group=="recipe" && action=="rm" && argc==4) {
+            pantry::RecipeRepository repository(db_path);
+            const auto name=pantry::trim(argv[3]);
+            if (repository.remove_recipe(name)) std::cout<<"Removed recipe "<<name<<'\n'; else std::cout<<"Not found: "<<name<<'\n';
         } else if (group=="recipe" && (action=="list" || action=="available") && argc==3) {
             pantry::Inventory inventory(database_path());
             const pantry::RecipeRepository repository(db_path);

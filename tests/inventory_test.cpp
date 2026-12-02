@@ -302,3 +302,105 @@ TEST_CASE("waste value keeps fractions of a satang per unit") {
     REQUIRE(plan.feasible);
     CHECK(plan.waste_value_satang == 5900);
 }
+
+namespace {
+const pantry::Recipe* find_recipe(const std::vector<pantry::Recipe>& recipes, const std::string& name) {
+    const auto it = std::ranges::find(recipes, name, &pantry::Recipe::name);
+    return it == recipes.end() ? nullptr : &*it;
+}
+}
+
+TEST_CASE("a recipe can be created, edited and removed") {
+    pantry::RecipeRepository repo;
+    repo.import_seed(kRecipeSeed);
+    CHECK(repo.upsert_recipe({"  ขนมปังปิ้ง ", {{"bread", 2}, {"butter", 10}}}, {{"butter", "g"}}));
+    CHECK(repo.unit_of("butter") == "g");
+    auto recipes = repo.all();
+    REQUIRE(recipes.size() == 21);
+    REQUIRE(find_recipe(recipes, "ขนมปังปิ้ง"));
+    CHECK(find_recipe(recipes, "ขนมปังปิ้ง")->ingredients.size() == 2);
+
+    CHECK_FALSE(repo.upsert_recipe({"ขนมปังปิ้ง", {{"bread", 3}}}));  // แก้สูตรเดิม
+    recipes = repo.all();
+    REQUIRE(recipes.size() == 21);
+    const auto* edited = find_recipe(recipes, "ขนมปังปิ้ง");
+    REQUIRE(edited);
+    REQUIRE(edited->ingredients.size() == 1);
+    CHECK(edited->ingredients[0].quantity == 3);
+    CHECK(repo.unit_of("butter").empty());      // ไม่มีใครใช้แล้ว หน่วยถูกปล่อย
+    CHECK(repo.unit_of("bread") == "piece");    // สูตรอื่นยังใช้อยู่
+
+    CHECK(repo.remove_recipe(" ขนมปังปิ้ง "));
+    CHECK_FALSE(repo.remove_recipe("ขนมปังปิ้ง"));
+    CHECK(repo.all().size() == 20);
+}
+
+TEST_CASE("recipe edits are validated and change nothing when rejected") {
+    pantry::RecipeRepository repo;
+    repo.import_seed(kRecipeSeed);
+    CHECK_THROWS_AS(repo.upsert_recipe({"  ", {{"egg", 1}}}), std::invalid_argument);
+    CHECK_THROWS_AS(repo.upsert_recipe({"x", {}}), std::invalid_argument);
+    CHECK_THROWS_AS(repo.upsert_recipe({"x", {{"egg", 0}}}), std::invalid_argument);
+    CHECK_THROWS_AS(repo.upsert_recipe({"x", {{"egg", 1}, {" EGG ", 2}}}), std::invalid_argument);
+    CHECK_THROWS_AS(repo.upsert_recipe({"x", {{"mystery", 1}}}), std::invalid_argument);
+    CHECK_THROWS_AS(repo.upsert_recipe({"x", {{"egg", 1}}}, {{"egg", "g"}}), std::invalid_argument);
+    CHECK_THROWS_AS(repo.upsert_recipe({"x", {{"egg", 1}}}, {{"salt", "g"}}), std::invalid_argument);
+    CHECK(repo.all().size() == 20);
+    CHECK(repo.unit_of("salt").empty());
+    CHECK(repo.unit_of("egg") == "piece");
+}
+
+TEST_CASE("a removed seed recipe does not come back, and re-creating it keeps the user's version") {
+    const auto path = std::filesystem::temp_directory_path() / "pantry_recipe_edit_test.db";
+    std::filesystem::remove(path);
+    {
+        pantry::RecipeRepository repo(path.string());
+        repo.import_seed(kRecipeSeed);
+        REQUIRE(repo.remove_recipe("ไข่ต้ม"));
+    }
+    {
+        pantry::RecipeRepository repo(path.string());
+        CHECK(repo.import_seed(kRecipeSeed).recipes_added == 0);
+        CHECK(repo.all().size() == 19);
+        CHECK(repo.upsert_recipe({"ไข่ต้ม", {{"egg", 3}}}));
+        CHECK(repo.import_seed(kRecipeSeed).recipes_added == 0);
+        const auto recipes = repo.all();
+        const auto* boiled = find_recipe(recipes, "ไข่ต้ม");
+        REQUIRE(boiled);
+        CHECK(boiled->ingredients.at(0).quantity == 3);
+    }
+    std::filesystem::remove(path);
+}
+
+TEST_CASE("removing recipes deletes their ingredient rows") {
+    const auto path = std::filesystem::temp_directory_path() / "pantry_recipe_rows_test.db";
+    std::filesystem::remove(path);
+    {
+        pantry::RecipeRepository repo(path.string());
+        repo.import_seed(kRecipeSeed);
+        for (const auto& recipe : repo.all()) REQUIRE(repo.remove_recipe(recipe.name));
+    }
+    sqlite3* db = nullptr;
+    REQUIRE(sqlite3_open(path.string().c_str(), &db) == SQLITE_OK);
+    sqlite3_stmt* stmt = nullptr;
+    REQUIRE(sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM recipe_ingredients", -1, &stmt, nullptr) == SQLITE_OK);
+    REQUIRE(sqlite3_step(stmt) == SQLITE_ROW);
+    CHECK(sqlite3_column_int(stmt, 0) == 0);
+    sqlite3_finalize(stmt);
+    sqlite3_close(db);
+    std::filesystem::remove(path);
+}
+
+TEST_CASE("a unit still used by stock survives removing its recipe") {
+    const auto path = std::filesystem::temp_directory_path() / "pantry_recipe_unit_test.db";
+    std::filesystem::remove(path);
+    pantry::Inventory inv(path.string());
+    pantry::RecipeRepository repo(path.string());
+    REQUIRE(repo.upsert_recipe({"ซอส", {{"saffron", 1}}}, {{"saffron", "g"}}));
+    inv.upsert({"saffron", 5, "2026-12-30", "g"});
+    REQUIRE(repo.remove_recipe("ซอส"));
+    CHECK(repo.unit_of("saffron") == "g");
+    REQUIRE(inv.remove("saffron"));
+    CHECK(repo.unit_of("saffron").empty());
+    std::filesystem::remove(path);
+}
