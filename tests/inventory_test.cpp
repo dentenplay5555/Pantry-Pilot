@@ -404,3 +404,13 @@ TEST_CASE("a unit still used by stock survives removing its recipe") {
     CHECK(repo.unit_of("saffron").empty());
     std::filesystem::remove(path);
 }
+
+TEST_CASE("inventory rejects invalid expiry dates") {
+    pantry::Inventory inventory(":memory:");
+    CHECK_THROWS_AS(inventory.upsert({"milk", 1, "tomorrow", "ml"}), std::invalid_argument);
+    CHECK_THROWS_AS(inventory.upsert({"milk", 1, "2027-02-30", "ml"}), std::invalid_argument);
+    CHECK_THROWS_AS(inventory.upsert({"milk", 1, "", "ml"}), std::invalid_argument);
+    CHECK(inventory.by_expiry().empty());
+    inventory.upsert({"milk", 1, "2028-02-29", "ml"});
+    CHECK(inventory.by_expiry().size() == 1);
+}
