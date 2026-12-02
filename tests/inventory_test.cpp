@@ -11,6 +11,21 @@
 #include "pantry/price_book.hpp"
 #include "pantry/recipe_matcher.hpp"
 #include "pantry/planner.hpp"
+#include "pantry/data_dir.hpp"
+#include "pantry/recipe_repository.hpp"
+#include <cstdlib>
+#include <fstream>
+
+namespace {
+const std::string kRecipeSeed = std::string(PANTRY_TEST_DATA_DIR) + "/recipes.json";
+const std::string kPriceSeed = std::string(PANTRY_TEST_DATA_DIR) + "/prices.json";
+
+std::filesystem::path write_temp(const char* name, const std::string& text) {
+    const auto path = std::filesystem::temp_directory_path() / name;
+    std::ofstream(path) << text;
+    return path;
+}
+}
 
 TEST_CASE("items are ordered by expiry") {
     pantry::Inventory inv;
@@ -106,11 +121,11 @@ TEST_CASE("user prices persist and seed imports never replace them") {
     std::filesystem::remove(path);
     {
         pantry::PriceBook book(path.string());
-        pantry::load_price_seed(PANTRY_PRICE_SEED, book);
+        pantry::load_price_seed(kPriceSeed, book);
         REQUIRE(book.find("egg"));
         CHECK_FALSE(book.find("egg")->confirmed);
         REQUIRE(book.set_user_price({"Egg", 12, 9900, "2026-11-30"}));
-        pantry::load_price_seed(PANTRY_PRICE_SEED, book);
+        pantry::load_price_seed(kPriceSeed, book);
         CHECK(book.find("EGG")->satang_per_pack == 9900);
         CHECK(book.find("egg")->confirmed);
     }
@@ -124,17 +139,75 @@ TEST_CASE("user prices persist and seed imports never replace them") {
     std::filesystem::remove(path);
 }
 
-TEST_CASE("recipe seed is imported into SQLite and recipes persist there") {
+TEST_CASE("recipe seed is imported into SQLite and persists") {
     const auto path = std::filesystem::temp_directory_path() / "pantry_recipe_seed_test.db";
     std::filesystem::remove(path);
-    const auto recipes = pantry::load_recipes(PANTRY_RECIPE_SEED, path.string());
-    REQUIRE(recipes.size() == 20);
-    const auto reopened = pantry::load_recipes(PANTRY_RECIPE_SEED, path.string());
-    CHECK(reopened.size() == 20);
-    CHECK(reopened.front().ingredients.size() > 0);
-    CHECK(pantry::ingredient_unit("egg",path.string())=="piece");
+    {
+        pantry::RecipeRepository repo(path.string());
+        const auto result = repo.import_seed(kRecipeSeed);
+        CHECK(result.recipes_added == 20);
+        CHECK(repo.all().size() == 20);
+    }
+    {
+        pantry::RecipeRepository repo(path.string());
+        REQUIRE(repo.all().size() == 20);
+        CHECK(repo.all().front().ingredients.size() > 0);
+        CHECK(repo.import_seed(kRecipeSeed).recipes_added == 0);
+        CHECK(repo.all().size() == 20);
+        CHECK(repo.unit_of("egg") == "piece");
+        CHECK(repo.unit_of("  EGG ") == "piece");
+        CHECK(repo.unit_of("unknown").empty());
+    }
     std::filesystem::remove(path);
 }
+
+TEST_CASE("importing a seed never overwrites existing recipes or units") {
+    pantry::RecipeRepository repo;
+    repo.import_seed(kRecipeSeed);
+    const auto other = write_temp("pantry_other_seed.json",
+        R"({"units":{"egg":"g","salt":"g"},"recipes":[{"name":"ไข่ต้ม","ingredients":[{"name":"egg","quantity":99}]},)"
+        R"({"name":"ข้าวเปล่า","ingredients":[{"name":"rice","quantity":150}]}]})");
+    const auto result = repo.import_seed(other.string());
+    CHECK(result.recipes_added == 1);
+    CHECK(result.units_added == 1);
+    CHECK(repo.unit_of("egg") == "piece");
+    CHECK(repo.unit_of("salt") == "g");
+    const auto recipes = repo.all();
+    const auto boiled = std::ranges::find(recipes, std::string("ไข่ต้ม"), &pantry::Recipe::name);
+    REQUIRE(boiled != recipes.end());
+    CHECK(boiled->ingredients.at(0).quantity == 2);
+    CHECK(recipes.size() == 21);
+    std::filesystem::remove(other);
+}
+
+TEST_CASE("an invalid seed is rejected and leaves the database unchanged") {
+    pantry::RecipeRepository repo;
+    const auto bad_quantity = write_temp("pantry_bad_seed1.json",
+        R"({"recipes":[{"name":"a","ingredients":[{"name":"egg","quantity":1}]},{"name":"b","ingredients":[{"name":"egg","quantity":0}]}]})");
+    const auto duplicate = write_temp("pantry_bad_seed2.json",
+        R"({"recipes":[{"name":"a","ingredients":[{"name":"egg","quantity":1},{"name":"EGG","quantity":2}]}]})");
+    const auto broken = write_temp("pantry_bad_seed3.json", "{ not json");
+    CHECK_THROWS_AS(repo.import_seed(bad_quantity.string()), std::runtime_error);
+    CHECK_THROWS_AS(repo.import_seed(duplicate.string()), std::runtime_error);
+    CHECK_THROWS_AS(repo.import_seed(broken.string()), std::runtime_error);
+    CHECK_THROWS_AS(repo.import_seed("/nonexistent/recipes.json"), std::runtime_error);
+    CHECK(repo.all().empty());
+    for (const auto& f : {bad_quantity, duplicate, broken}) std::filesystem::remove(f);
+}
+
+TEST_CASE("recipes can be read from a seed file without a database") {
+    CHECK(pantry::read_recipe_file(kRecipeSeed).size() == 20);
+}
+
+#ifndef _WIN32
+TEST_CASE("PANTRY_DATA_DIR overrides the data directory lookup") {
+    setenv("PANTRY_DATA_DIR", "/some/where", 1);
+    const auto found = pantry::find_data_dir();
+    unsetenv("PANTRY_DATA_DIR");
+    REQUIRE(found);
+    CHECK(*found == "/some/where");
+}
+#endif
 
 TEST_CASE("recipe matching subtracts stock and ignores expired stock") {
     using namespace std::chrono;

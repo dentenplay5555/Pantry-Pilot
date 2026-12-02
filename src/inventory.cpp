@@ -1,39 +1,15 @@
 #include "pantry/inventory.hpp"
 #include "pantry/util.hpp"
+#include "sqlite_util.hpp"
 #include <algorithm>
 #include <cctype>
 #include <stdexcept>
 #include <string>
 
 namespace pantry {
-namespace {
-void check(sqlite3* db, int result, const char* operation) {
-    if (result != SQLITE_OK && result != SQLITE_DONE && result != SQLITE_ROW)
-        throw std::runtime_error(std::string(operation) + ": " + sqlite3_errmsg(db));
-}
-
-void exec(sqlite3* db, const char* sql, const char* operation) {
-    char* error = nullptr;
-    const int rc = sqlite3_exec(db, sql, nullptr, nullptr, &error);
-    if (rc != SQLITE_OK) {
-        const std::string message = error ? error : sqlite3_errmsg(db);
-        sqlite3_free(error);
-        throw std::runtime_error(std::string(operation) + ": " + message);
-    }
-}
-
-class Statement {
-public:
-    Statement(sqlite3* db, const char* sql) : db_(db) {
-        check(db_, sqlite3_prepare_v2(db_, sql, -1, &stmt_, nullptr), "prepare statement");
-    }
-    ~Statement() { sqlite3_finalize(stmt_); }
-    sqlite3_stmt* get() const { return stmt_; }
-private:
-    sqlite3* db_;
-    sqlite3_stmt* stmt_ = nullptr;
-};
-}
+using sql::check;
+using sql::exec;
+using sql::Statement;
 
 Inventory::Inventory(const std::string& database_path) {
     const int rc = sqlite3_open(database_path.c_str(), &db_);
