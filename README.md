@@ -14,6 +14,10 @@ Dependencies: CMake 3.25+, a C++20 compiler, SQLite, nlohmann/json, and Catch2 v
 
 Google's Linux binary guide lists Fedora 41 as its current Fedora build and only provides x86_64 archives. The Fedora 41 x86_64 binary was successfully built and run on this Fedora 44 x86_64 machine. See the [official installation guide](https://developers.google.com/optimization/install/cpp/binary_linux).
 
+## Seed data
+
+`data/recipes.json` and `data/prices.json` are found at run time, not compiled in. The CLI looks in `$PANTRY_DATA_DIR`, then `<executable folder>/data` (the build copies it there), then `<executable folder>/../share/pantry` (`cmake --install` puts it there). If none exists the CLI warns and keeps using the database. Imports are insert-only per recipe: a recipe or unit already in the database is never changed, so edits survive upgrades. A malformed seed file is rejected as a whole.
+
 ## Commands
 
 ```sh

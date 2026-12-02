@@ -9,7 +9,9 @@
 #include <iomanip>
 #include "pantry/inventory.hpp"
 #include "pantry/price_book.hpp"
+#include "pantry/data_dir.hpp"
 #include "pantry/recipe_matcher.hpp"
+#include "pantry/recipe_repository.hpp"
 #include "pantry/planner.hpp"
 #include "pantry/util.hpp"
 
@@ -37,6 +39,18 @@ std::string date_after(const std::string& value,int offset) {
     char out[11]; std::snprintf(out,sizeof(out),"%04d-%02u-%02u",int(result.year()),unsigned(result.month()),unsigned(result.day()));
     return out;
 }
+// นำเข้า seed แบบ insert-only ก่อนทุกคำสั่ง (ข้อมูลที่ผู้ใช้แก้ไม่ถูกเขียนทับ)
+// ถ้าหาโฟลเดอร์ data ไม่เจอ จะใช้ข้อมูลที่มีในฐานข้อมูลต่อไป
+void import_seeds(const std::string& db_path) {
+    const auto data_dir=pantry::find_data_dir();
+    if(!data_dir) {
+        std::cerr << "warning: seed data not found (set PANTRY_DATA_DIR); using the existing database only\n";
+        return;
+    }
+    pantry::RecipeRepository(db_path).import_seed((*data_dir/"recipes.json").string());
+    pantry::PriceBook prices(db_path);
+    pantry::load_price_seed((*data_dir/"prices.json").string(),prices);
+}
 std::string database_path() { const char* p=std::getenv("PANTRY_DB"); return p ? p : "pantry.db"; }
 void usage() {
     std::cerr << "Usage:\n  pantry item add <name> <quantity> <YYYY-MM-DD> [base-unit] | list | rm <name>\n"
@@ -52,6 +66,7 @@ int main(int argc, char** argv) {
         if (argc < 3 && !(argc == 2 && std::string(argv[1]) == "benchmark")) { usage(); return 2; }
         const std::string group=argv[1], action=argc>2?argv[2]:"";
         const auto db_path=database_path();
+        if (group=="item" || group=="price" || group=="recipe" || group=="plan") import_seeds(db_path);
         if (group=="item") {
             pantry::Inventory inventory(db_path);
             if (action=="add" && (argc==6 || argc==7)) {
@@ -59,13 +74,11 @@ int main(int argc, char** argv) {
                 if (name.empty()) throw std::runtime_error("item name must not be empty");
                 const auto qty=parse_integer(argv[4]);
                 if (!valid_date(argv[5])) throw std::runtime_error("expiry date must be a valid YYYY-MM-DD date");
-                const auto recipes=pantry::load_recipes(PANTRY_RECIPE_SEED,db_path);
-                (void)recipes;
-                const std::string unit=argc==7?argv[6]:pantry::ingredient_unit(name,db_path);
+                const pantry::RecipeRepository recipes(db_path);
+                const std::string unit=argc==7?argv[6]:recipes.unit_of(name);
                 if(unit.empty()) throw std::runtime_error("base unit required for this ingredient; pass it as the final argument");
                 inventory.upsert({name,qty,argv[5],unit}); std::cout<<"Saved "<<name<<' '<<qty<<' '<<unit<<'\n';
             } else if (action=="list" && argc==3) {
-                (void)pantry::load_recipes(PANTRY_RECIPE_SEED,db_path);
                 for (const auto& item:inventory.by_expiry()) std::cout<<item.name<<'\t'<<item.quantity<<' '<<item.unit<<'\t'<<item.expires_on<<'\n';
             } else if (action=="rm" && argc==4) {
                 const auto name=pantry::trim(argv[3]);
@@ -73,34 +86,33 @@ int main(int argc, char** argv) {
             } else { usage(); return 2; }
         } else if (group=="price") {
             pantry::PriceBook prices(db_path);
-            (void)pantry::load_recipes(PANTRY_RECIPE_SEED,db_path);
-            pantry::load_price_seed(PANTRY_PRICE_SEED,prices);
+            const pantry::RecipeRepository recipes(db_path);
             if (action=="set" && argc==6) {
                 const auto name=pantry::trim(argv[3]);
-                if(pantry::ingredient_unit(name,db_path).empty()) throw std::runtime_error("add the ingredient with a base unit before setting its price");
+                if(recipes.unit_of(name).empty()) throw std::runtime_error("add the ingredient with a base unit before setting its price");
                 pantry::Price p{name,parse_integer(argv[4],true),parse_integer(argv[5]),pantry::local_today(),true};
                 if (!prices.set_user_price(p)) throw std::runtime_error("price must be non-negative and pack size positive");
                 std::cout<<"Saved price for "<<p.name<<" ("<<p.updated_on<<")\n";
             } else if (action=="list" && argc==3) {
-                for (const auto& p:prices.all()) std::cout<<p.name<<'\t'<<p.pack_size<<' '<<pantry::ingredient_unit(p.name,db_path)<<"/pack\t"<<p.satang_per_pack<<" satang\t"<<p.updated_on<<'\t'<<(p.confirmed?"user price":"unconfirmed sample")<<'\n';
+                for (const auto& p:prices.all()) std::cout<<p.name<<'\t'<<p.pack_size<<' '<<recipes.unit_of(p.name)<<"/pack\t"<<p.satang_per_pack<<" satang\t"<<p.updated_on<<'\t'<<(p.confirmed?"user price":"unconfirmed sample")<<'\n';
             } else { usage(); return 2; }
         } else if (group=="recipe" && (action=="list" || action=="available") && argc==3) {
             pantry::Inventory inventory(database_path());
-            const auto recipes=pantry::load_recipes(PANTRY_RECIPE_SEED,db_path);
+            const pantry::RecipeRepository repository(db_path);
+            const auto recipes=repository.all();
             for (const auto& recipe:recipes) {
                 std::cout<<recipe.name;
                 if (action=="available") {
                     const auto missing=pantry::missing_for(recipe,inventory.by_expiry());
                     if (missing.empty()) std::cout<<"\tทำได้";
-                    else { std::cout<<"\tขาด "; for (std::size_t i=0;i<missing.size();++i) { if(i) std::cout<<", "; const auto unit=pantry::ingredient_unit(missing[i].name,db_path); std::cout<<missing[i].name<<' '<<missing[i].quantity<<' '<<unit; } }
+                    else { std::cout<<"\tขาด "; for (std::size_t i=0;i<missing.size();++i) { if(i) std::cout<<", "; const auto unit=repository.unit_of(missing[i].name); std::cout<<missing[i].name<<' '<<missing[i].quantity<<' '<<unit; } }
                 }
                 std::cout<<'\n';
             }
         } else if(group=="plan" && argc==6) {
             pantry::Inventory inventory(db_path);
             pantry::PriceBook prices(db_path);
-            pantry::load_price_seed(PANTRY_PRICE_SEED,prices);
-            const auto recipes=pantry::load_recipes(PANTRY_RECIPE_SEED,db_path);
+            const auto recipes=pantry::RecipeRepository(db_path).all();
             const auto meals=parse_integer(argv[3],true);
             if(meals>7) throw std::runtime_error("days must be between 3 and 7");
             pantry::PlanRequest request{static_cast<int>(meals),parse_integer(argv[4]),argv[5]};
@@ -125,8 +137,10 @@ int main(int argc, char** argv) {
             for(const auto& name:plan.unpriced_items) std::cout<<"No price recorded for: "<<name<<" (not included in purchases)\n";
         } else if(group=="benchmark" && argc==2) {
             pantry::PriceBook prices(":memory:");
-            pantry::load_price_seed(PANTRY_PRICE_SEED,prices);
-            const auto recipes=pantry::load_recipes(PANTRY_RECIPE_SEED);
+            const auto data_dir=pantry::find_data_dir();
+            if(!data_dir) throw std::runtime_error("seed data not found; set PANTRY_DATA_DIR to the folder with recipes.json and prices.json");
+            pantry::load_price_seed((*data_dir/"prices.json").string(),prices);
+            const auto recipes=pantry::read_recipe_file((*data_dir/"recipes.json").string());
             const auto start=pantry::local_today();
             const std::vector<std::pair<std::string,std::vector<pantry::Item>>> cases={
                 {"empty-stock",{}},

@@ -18,8 +18,9 @@ if(ORTOOLS_ROOT)
 endif()
 find_package(ortools CONFIG QUIET)
 
-add_library(pantry_core src/inventory.cpp src/price_book.cpp src/recipe_matcher.cpp src/greedy_planner.cpp src/cp_sat_planner.cpp)
-target_include_directories(pantry_core PUBLIC include)
+add_library(pantry_core src/inventory.cpp src/price_book.cpp src/recipe_matcher.cpp src/recipe_repository.cpp src/data_dir.cpp
+            src/greedy_planner.cpp src/cp_sat_planner.cpp)
+target_include_directories(pantry_core PUBLIC include PRIVATE src)
 target_link_libraries(pantry_core PUBLIC SQLite3::SQLite3 nlohmann_json::nlohmann_json)
 if(ortools_FOUND)
     target_link_libraries(pantry_core PUBLIC ortools::ortools)
@@ -31,14 +32,17 @@ endif()
 
 add_executable(pantry apps/cli/main.cpp)
 target_link_libraries(pantry PRIVATE pantry_core)
-target_compile_definitions(pantry PRIVATE
-    PANTRY_RECIPE_SEED="${CMAKE_CURRENT_SOURCE_DIR}/data/recipes.json"
-    PANTRY_PRICE_SEED="${CMAKE_CURRENT_SOURCE_DIR}/data/prices.json")
+
+# seed data อยู่ข้างโปรแกรม (<exe>/data) และติดตั้งไปที่ <prefix>/share/pantry
+add_custom_target(pantry_data ALL
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/data $<TARGET_FILE_DIR:pantry>/data
+    COMMENT "Copying seed data next to the executable")
+add_dependencies(pantry pantry_data)
+install(TARGETS pantry RUNTIME DESTINATION bin)
+install(DIRECTORY data/ DESTINATION share/pantry)
 
 enable_testing()
 add_executable(pantry_tests tests/inventory_test.cpp)
 target_link_libraries(pantry_tests PRIVATE pantry_core Catch2::Catch2WithMain)
-target_compile_definitions(pantry_tests PRIVATE
-    PANTRY_RECIPE_SEED="${CMAKE_CURRENT_SOURCE_DIR}/data/recipes.json"
-    PANTRY_PRICE_SEED="${CMAKE_CURRENT_SOURCE_DIR}/data/prices.json")
+target_compile_definitions(pantry_tests PRIVATE PANTRY_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
 add_test(NAME pantry_tests COMMAND pantry_tests)
