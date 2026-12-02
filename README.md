@@ -14,6 +14,10 @@ Dependencies: CMake 3.25+, a C++20 compiler, SQLite, nlohmann/json, and Catch2 v
 
 Google's Linux binary guide lists Fedora 41 as its current Fedora build and only provides x86_64 archives. The Fedora 41 x86_64 binary was successfully built and run on this Fedora 44 x86_64 machine. See the [official installation guide](https://developers.google.com/optimization/install/cpp/binary_linux).
 
+## Seed data
+
+`data/recipes.json` and `data/prices.json` are found at run time, not compiled in. The CLI looks in `$PANTRY_DATA_DIR`, then `<executable folder>/data` (the build copies it there), then `<executable folder>/../share/pantry` (`cmake --install` puts it there). If none exists the CLI warns and keeps using the database. Imports are insert-only per recipe: a recipe or unit already in the database is never changed, so edits survive upgrades. A malformed seed file is rejected as a whole.
+
 ## Commands
 
 ```sh
@@ -38,3 +42,10 @@ Quantities use integer base units. Seed units are explicit: eggs and bread use p
 The planner uses one fixed serving size, one inventory expiry date per ingredient, consecutive daily meals, and no more than two uses of a recipe. Greedy picks the meal that consumes the most value from stock expiring during the requested window, then breaks ties by additional purchase cost. CP-SAT minimizes `C/B + W/W0` with integer cross-multiplication (`alpha = beta = 1`), omitting terms with zero denominators. It uses minimum pack count as a tie-breaker after the stated objective. `C` is purchase cost; `W` is the estimated value of inventory expiring during the plan that remains unused; `W0` is the estimated value of that expiring inventory. Newly purchased packs do not expire during the plan.
 
 `benchmark` runs five fixed scenarios and prints feasibility, cost, unused expiring-stock value, scaled objective, and runtime for each available planner. The default database is `pantry.db` in the working directory. Set `PANTRY_DB=/path/to/pantry.db` to select another file.
+
+## Editing recipes
+
+    pantry recipe add "ขนมปังปิ้ง" bread=2 butter=10:g   # สร้างหรือแทนที่วัตถุดิบทั้งหมดของสูตร
+    pantry recipe rm "ขนมปังปิ้ง"
+
+วัตถุดิบที่ยังไม่มีหน่วยฐานต้องใส่ `:หน่วย` ตอนเพิ่มครั้งแรก หน่วยของวัตถุดิบที่มีหน่วยอยู่แล้วเปลี่ยนไม่ได้ สูตรที่ลบแล้ว seed จะไม่นำกลับมา ส่วน GUI เรียก `RecipeRepository::upsert_recipe` / `remove_recipe` ได้โดยตรง
