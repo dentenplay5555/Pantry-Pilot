@@ -83,6 +83,7 @@ void Inventory::upsert(Item item) {
     if (first >= last) throw std::invalid_argument("item name must not be empty");
     item.name = std::string(first, last);
     if (item.quantity < 0) throw std::invalid_argument("quantity must be non-negative");
+    if (!valid_date(item.expires_on)) throw std::invalid_argument("expiry date must be a valid YYYY-MM-DD date");
     if (item.unit.find_first_not_of(" \t\r\n\f\v") == std::string::npos) item.unit.clear();
     else {
         const auto unit_first=std::find_if_not(item.unit.begin(),item.unit.end(),[](unsigned char c){return std::isspace(c);});

@@ -25,21 +25,6 @@ long long parse_integer(const char* value, bool positive = false) {
         throw std::runtime_error(positive ? "value must be a positive integer" : "value must be a non-negative integer");
     return result;
 }
-bool valid_date(const std::string& value) {
-    if (value.size() != 10 || value[4] != '-' || value[7] != '-') return false;
-    int y=0,m=0,d=0;
-    auto parse=[](const char* b,const char* e,int& n){ auto [p,ec]=std::from_chars(b,e,n); return ec==std::errc{}&&p==e; };
-    if (!parse(value.data(),value.data()+4,y)||!parse(value.data()+5,value.data()+7,m)||!parse(value.data()+8,value.data()+10,d)) return false;
-    return std::chrono::year_month_day{std::chrono::year{y},std::chrono::month{static_cast<unsigned>(m)},std::chrono::day{static_cast<unsigned>(d)}}.ok();
-}
-std::string date_after(const std::string& value,int offset) {
-    const auto date=std::chrono::year_month_day{std::chrono::year{std::stoi(value.substr(0,4))},
-        std::chrono::month{static_cast<unsigned>(std::stoi(value.substr(5,2)))},
-        std::chrono::day{static_cast<unsigned>(std::stoi(value.substr(8,2)))}};
-    const auto result=std::chrono::year_month_day{std::chrono::sys_days{date}+std::chrono::days{offset}};
-    char out[11]; std::snprintf(out,sizeof(out),"%04d-%02u-%02u",int(result.year()),unsigned(result.month()),unsigned(result.day()));
-    return out;
-}
 // นำเข้า seed แบบ insert-only ก่อนทุกคำสั่ง (ข้อมูลที่ผู้ใช้แก้ไม่ถูกเขียนทับ)
 // ถ้าหาโฟลเดอร์ data ไม่เจอ จะใช้ข้อมูลที่มีในฐานข้อมูลต่อไป
 void import_seeds(const std::string& db_path) {
@@ -75,7 +60,7 @@ int main(int argc, char** argv) {
                 const std::string name=pantry::trim(argv[3]);
                 if (name.empty()) throw std::runtime_error("item name must not be empty");
                 const auto qty=parse_integer(argv[4]);
-                if (!valid_date(argv[5])) throw std::runtime_error("expiry date must be a valid YYYY-MM-DD date");
+                if (!pantry::valid_date(argv[5])) throw std::runtime_error("expiry date must be a valid YYYY-MM-DD date");
                 const pantry::RecipeRepository recipes(db_path);
                 const std::string unit=argc==7?argv[6]:recipes.unit_of(name);
                 if(unit.empty()) throw std::runtime_error("base unit required for this ingredient; pass it as the final argument");
@@ -170,9 +155,9 @@ int main(int argc, char** argv) {
             const std::vector<std::pair<std::string,std::vector<pantry::Item>>> cases={
                 {"empty-stock",{}},
                 {"near-expiry",{{"egg",4,start},{"rice",400,start}}},
-                {"protein-vegetables",{{"chicken",300,start},{"vegetables",250,start},{"potato",200,date_after(start,3)}}},
+                {"protein-vegetables",{{"chicken",300,start},{"vegetables",250,start},{"potato",200,pantry::date_after(start,3)}}},
                 {"low-budget",{{"egg",2,start},{"rice",250,start}}},
-                {"well-stocked",{{"egg",8,date_after(start,2)},{"rice",1000,date_after(start,3)},{"chicken",500,date_after(start,4)},{"oil",100,date_after(start,4)},{"potato",400,date_after(start,2)},{"vegetables",300,date_after(start,2)}}}
+                {"well-stocked",{{"egg",8,pantry::date_after(start,2)},{"rice",1000,pantry::date_after(start,3)},{"chicken",500,pantry::date_after(start,4)},{"oil",100,pantry::date_after(start,4)},{"potato",400,pantry::date_after(start,2)},{"vegetables",300,pantry::date_after(start,2)}}}
             };
             std::cout<<"scenario\tplanner\tfeasible\tcost_baht\twaste_baht\tZ_scaled\truntime_ms\n";
             for(std::size_t i=0;i<cases.size();++i) {
