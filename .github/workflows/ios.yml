@@ -1,0 +1,53 @@
+name: iOS IPA (unsigned)
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/ios]
+jobs:
+  ipa:
+    runs-on: macos-14
+    env:
+      QT_VERSION: 6.5.3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Qt host (desktop) tools
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: mac
+          target: desktop
+          arch: clang_64
+          dir: ${{ github.workspace }}/qt
+      - name: Qt for iOS
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: mac
+          target: ios
+          dir: ${{ github.workspace }}/qt
+      - name: Configure
+        run: |
+          QT_IOS="${{ github.workspace }}/qt/Qt/${QT_VERSION}/ios"
+          cmake -S . -B build-ios -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_SYSROOT=iphoneos \
+            -DCMAKE_PREFIX_PATH="$QT_IOS" \
+            -DCMAKE_TOOLCHAIN_FILE="$QT_IOS/lib/cmake/Qt6/qt.toolchain.cmake" \
+            -DQT_HOST_PATH="${{ github.workspace }}/qt/Qt/${QT_VERSION}/macos" \
+            -DPANTRY_BUNDLE_DEPS=ON -DPANTRY_BUILD_TESTS=OFF
+      - name: Build (no code signing)
+        run: |
+          cmake --build build-ios --config Release --target pantry_gui -- \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+      - name: Package unsigned IPA
+        run: |
+          APP="$(find build-ios -type d -name 'pantry_gui.app' | head -1)"
+          test -n "$APP"
+          mkdir -p dist/Payload
+          cp -R "$APP" dist/Payload/PantryPilot.app
+          (cd dist && zip -qry PantryPilot-unsigned.ipa Payload)
+          ls -la dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pantrypilot-unsigned-ipa
+          path: dist/PantryPilot-unsigned.ipa
