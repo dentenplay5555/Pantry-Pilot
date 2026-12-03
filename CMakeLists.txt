@@ -10,6 +10,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 option(PANTRY_BUNDLE_DEPS "Download and build SQLite and nlohmann_json instead of using system packages" ${ANDROID})
 option(PANTRY_BUILD_TESTS "Build the Catch2 unit tests" ON)
 if(PANTRY_BUNDLE_DEPS)
+    enable_language(C)  # sqlite3.c
     include(FetchContent)
     FetchContent_Declare(sqlite_amalgamation
         URL https://www.sqlite.org/2024/sqlite-amalgamation-3450100.zip
