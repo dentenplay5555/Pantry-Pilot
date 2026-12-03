@@ -49,3 +49,19 @@ The planner uses one fixed serving size, one inventory expiry date per ingredien
     pantry recipe rm "ขนมปังปิ้ง"
 
 วัตถุดิบที่ยังไม่มีหน่วยฐานต้องใส่ `:หน่วย` ตอนเพิ่มครั้งแรก หน่วยของวัตถุดิบที่มีหน่วยอยู่แล้วเปลี่ยนไม่ได้ สูตรที่ลบแล้ว seed จะไม่นำกลับมา ส่วน GUI เรียก `RecipeRepository::upsert_recipe` / `remove_recipe` ได้โดยตรง
+
+## GUI (Qt 6 / QML)
+
+หน้าจอใช้ Qt Quick Controls (Material) ตัวเดียวกันทั้งเดสก์ท็อปและ Android ครอบ core เดิมผ่าน `PantryBackend`
+(ของในครัว, ราคา, สูตรอาหาร, วางแผนมื้อ) ข้อมูล seed ฝังอยู่ในโปรแกรม (qrc) และนำเข้าแบบ insert-only เหมือน CLI
+
+```bash
+sudo apt install qt6-base-dev qt6-declarative-dev qt6-tools-dev   # Fedora: qt6-qtbase-devel qt6-qtdeclarative-devel
+cmake -S . -B build && cmake --build build -j
+./build/apps/gui/pantry_gui            # ฐานข้อมูลอยู่ในโฟลเดอร์ข้อมูลแอป หรือกำหนดด้วย PANTRY_DB
+QT_QPA_PLATFORM=offscreen ctest --test-dir build
+PANTRY_SCREENSHOT_DIR=shots QT_QPA_PLATFORM=offscreen ./build/apps/gui/pantry_gui   # บันทึกภาพทุกแท็บ
+```
+
+ถ้าไม่พบ Qt 6 จะข้าม GUI อัตโนมัติ (`-DPANTRY_BUILD_GUI=OFF` เพื่อปิดเอง) การวางแผนรันใน thread แยก
+ตัว CP-SAT ใช้ได้เมื่อ build ด้วย OR-Tools เท่านั้น (Android ใช้ Greedy)
