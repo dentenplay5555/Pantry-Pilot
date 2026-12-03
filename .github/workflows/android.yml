@@ -39,6 +39,14 @@ jobs:
             -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" \
             -DANDROID_NDK_ROOT="$ANDROID_NDK_ROOT" \
             -DPANTRY_BUNDLE_DEPS=ON -DPANTRY_BUILD_TESTS=OFF
+      - name: Pin Android platform to API 34
+        run: |
+          # androiddeployqt เลือก platform ใหม่สุดที่ติดตั้งอยู่ ซึ่งบน runner (android-36-ext*) โหลด android.jar ไม่ได้
+          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" >/dev/null || true
+          for d in "$ANDROID_SDK_ROOT"/platforms/*; do
+            [ "$(basename "$d")" = "android-34" ] || rm -rf "$d"
+          done
+          ls "$ANDROID_SDK_ROOT/platforms"
       - name: Build APK
         run: cmake --build build-android --target apk -j
       - uses: actions/upload-artifact@v4
