@@ -79,11 +79,11 @@ TEST_CASE("inventory rejects blank names and negative quantities") {
 TEST_CASE("item names are case insensitive and trimmed") {
     pantry::Inventory inv;
     inv.upsert({" egg ", 2, "2026-12-01"});
-    inv.upsert({"Egg", 5, "2026-12-02"});
+    inv.upsert({"Egg", 5, "2026-12-01"});
     const auto items = inv.by_expiry();
     REQUIRE(items.size() == 1);
     CHECK(items[0].name == "egg");
-    CHECK(items[0].quantity == 5);
+    CHECK(items[0].quantity == 7);  // ชื่อและวันหมดอายุเดียวกัน = ล็อตเดียวกัน บวกปริมาณ
     CHECK(inv.remove("EGG"));
 }
 
@@ -103,7 +103,9 @@ TEST_CASE("legacy items table is migrated without losing valid rows") {
         CHECK(inv.by_expiry()[0].name == "beans");
         CHECK_THROWS_AS(inv.upsert({"beans", -2, "2027-01-01"}), std::invalid_argument);
         inv.upsert({"BEANS", 4, "2027-01-02"});
-        CHECK(inv.by_expiry().size() == 1);
+        CHECK(inv.by_expiry().size() == 2);  // คนละวันหมดอายุ = คนละล็อต
+        inv.upsert({"beans", 1, "2027-01-01"});
+        CHECK(inv.by_expiry()[0].quantity == 4);
     }
     std::filesystem::remove(path);
 }
@@ -413,4 +415,43 @@ TEST_CASE("inventory rejects invalid expiry dates") {
     CHECK(inventory.by_expiry().empty());
     inventory.upsert({"milk", 1, "2028-02-29", "ml"});
     CHECK(inventory.by_expiry().size() == 1);
+}
+
+TEST_CASE("same ingredient with different expiry dates is stored as separate lots") {
+    pantry::Inventory inv;
+    inv.upsert({"egg", 6, "2026-12-05", "piece"});
+    inv.upsert({"egg", 4, "2026-12-03", "piece"});
+    inv.upsert({"egg", 2, "2026-12-05"});  // ล็อตเดิม บวกเพิ่ม (หน่วยมาจากที่เคยบันทึก)
+    auto items = inv.by_expiry();
+    REQUIRE(items.size() == 2);
+    CHECK(items[0].expires_on == "2026-12-03");
+    CHECK(items[0].quantity == 4);
+    CHECK(items[1].quantity == 8);
+    CHECK_FALSE(inv.remove_lot("egg", "2026-12-04"));
+    CHECK(inv.remove_lot("EGG", "2026-12-03"));
+    REQUIRE(inv.by_expiry().size() == 1);
+    CHECK(inv.by_expiry()[0].expires_on == "2026-12-05");
+    CHECK(inv.remove("egg"));
+    CHECK(inv.by_expiry().empty());
+    CHECK_THROWS_AS(inv.upsert({"egg", 2'000'000'000'000, "2026-12-05", "piece"}), std::invalid_argument);
+}
+
+TEST_CASE("planners draw from the earliest-expiring lot first") {
+    pantry::PriceBook prices;
+    prices.set_user_price({"egg", 10, 1000, "2026-12-01", true});
+    const std::vector<pantry::Recipe> recipes{{"boiled", {{"egg", 2}}}, {"fried", {{"egg", 3}}}};
+    // ล็อตที่หมดวันที่ 12-01 (3 ฟอง) ต้องถูกใช้ก่อนล็อตที่หมดวันที่ 12-10 (50 ฟอง)
+    const std::vector<pantry::Item> stock{{"egg", 3, "2026-12-01", "piece"}, {"egg", 50, "2026-12-10", "piece"}};
+    const pantry::PlanRequest request{3, 100000, "2026-12-01"};
+    const auto greedy = pantry::GreedyPlanner().plan(request, stock, recipes, prices);
+    REQUIRE(greedy.feasible);
+    CHECK(greedy.cost_satang == 0);        // สต็อกพอ ไม่ต้องซื้อ
+    CHECK(greedy.waste_value_satang == 0);  // ล็อตที่ใกล้หมดอายุถูกใช้หมดในวันแรก
+    if (pantry::cp_sat_available()) {
+        const auto cp = pantry::CpSatPlanner().plan(request, stock, recipes, prices);
+        REQUIRE(cp.feasible);
+        CHECK(cp.cost_satang == 0);
+        CHECK(cp.waste_value_satang == 0);
+        CHECK(cp.objective_scaled <= greedy.objective_scaled);
+    }
 }

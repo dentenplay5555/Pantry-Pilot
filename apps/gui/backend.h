@@ -33,7 +33,8 @@ public:
     QString today() const;
 
     Q_INVOKABLE bool addItem(const QString& name, qlonglong quantity, const QString& expiresOn, const QString& unit);
-    Q_INVOKABLE bool removeItem(const QString& name);
+    // ลบล็อตเดียว (ชื่อ + วันหมดอายุ); expiresOn ว่าง = ลบทุกล็อตของชื่อนี้
+    Q_INVOKABLE bool removeItem(const QString& name, const QString& expiresOn = {});
     Q_INVOKABLE bool setPrice(const QString& name, qlonglong packSize, double baht);
     // ingredientsText: "egg=2, oil=10:ml" (หน่วยใส่เฉพาะวัตถุดิบที่ยังไม่เคยมีหน่วย)
     Q_INVOKABLE bool saveRecipe(const QString& name, const QString& ingredientsText);
