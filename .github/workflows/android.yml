@@ -49,7 +49,21 @@ jobs:
           ls "$ANDROID_SDK_ROOT/platforms"
       - name: Build APK
         run: cmake --build build-android --target apk -j
+      - name: Sign APK (debug key)
+        run: |
+          # Android ติดตั้ง APK ที่ไม่ได้เซ็นไม่ได้ จึงเซ็นด้วยกุญแจ debug ที่สร้างใหม่ทุกครั้ง
+          # (ติดตั้งทับเวอร์ชันก่อนหน้าไม่ได้ ต้องลบแอปเก่าก่อน; ถ้าอยากอัปเดตทับได้ ให้เก็บ keystore เป็น GitHub secret)
+          BT="$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* | sort -V | tail -1)"
+          UNSIGNED="$(find build-android -name '*-unsigned.apk' | head -1)"
+          test -n "$UNSIGNED"
+          keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
+            -alias pantry -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=PantryPilot Debug"
+          "$BT/zipalign" -p -f 4 "$UNSIGNED" aligned.apk
+          mkdir -p dist
+          "$BT/apksigner" sign --ks debug.keystore --ks-pass pass:android --key-pass pass:android \
+            --ks-key-alias pantry --out dist/PantryPilot-debug.apk aligned.apk
+          "$BT/apksigner" verify --verbose dist/PantryPilot-debug.apk
       - uses: actions/upload-artifact@v4
         with:
           name: pantrypilot-debug-apk
-          path: build-android/**/*.apk
+          path: dist/PantryPilot-debug.apk
