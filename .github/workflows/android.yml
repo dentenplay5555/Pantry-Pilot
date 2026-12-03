@@ -1,0 +1,47 @@
+name: Android APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/qml-gui, feature/android]
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    env:
+      QT_VERSION: 6.5.3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - name: Qt host (desktop) tools
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: linux
+          target: desktop
+          arch: gcc_64
+          dir: ${{ github.workspace }}/qt
+          modules: ""
+      - name: Qt for Android
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: linux
+          target: android
+          arch: android_arm64_v8a
+          dir: ${{ github.workspace }}/qt
+      - name: Configure
+        run: |
+          QT_ANDROID="$(ls -d ${{ github.workspace }}/qt/Qt/${QT_VERSION}/android_arm64_v8a 2>/dev/null || echo $QT_ROOT_DIR)"
+          cmake -S . -B build-android -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$QT_ANDROID/lib/cmake/Qt6/qt.toolchain.cmake" \
+            -DQT_HOST_PATH="${{ github.workspace }}/qt/Qt/${QT_VERSION}/gcc_64" \
+            -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" \
+            -DANDROID_NDK_ROOT="$ANDROID_NDK_ROOT" \
+            -DPANTRY_BUNDLE_DEPS=ON -DPANTRY_BUILD_TESTS=OFF
+      - name: Build APK
+        run: cmake --build build-android --target apk -j
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pantrypilot-debug-apk
+          path: build-android/**/*.apk

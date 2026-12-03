@@ -18,7 +18,8 @@ qt_add_qml_module(pantry_gui
 qt_add_resources(pantry_gui seed PREFIX "/seed" BASE "${CMAKE_SOURCE_DIR}/data"
     FILES ${CMAKE_SOURCE_DIR}/data/recipes.json ${CMAKE_SOURCE_DIR}/data/prices.json)
 target_link_libraries(pantry_gui PRIVATE pantry_gui_backend Qt6::Quick Qt6::QuickControls2)
-set_target_properties(pantry_gui PROPERTIES WIN32_EXECUTABLE ON MACOSX_BUNDLE ON)
+set_target_properties(pantry_gui PROPERTIES WIN32_EXECUTABLE ON MACOSX_BUNDLE ON
+    QT_ANDROID_PACKAGE_NAME "io.github.dentenplay5555.pantrypilot")
 install(TARGETS pantry_gui RUNTIME DESTINATION bin)
 
 if(TARGET Qt6::Test AND NOT ANDROID)
