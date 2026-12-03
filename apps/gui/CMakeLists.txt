@@ -22,10 +22,12 @@ qt_add_resources(pantry_gui seed PREFIX "/seed" BASE "${CMAKE_SOURCE_DIR}/data"
     FILES ${CMAKE_SOURCE_DIR}/data/recipes.json ${CMAKE_SOURCE_DIR}/data/prices.json)
 target_link_libraries(pantry_gui PRIVATE pantry_gui_backend Qt6::Quick Qt6::QuickControls2)
 set_target_properties(pantry_gui PROPERTIES WIN32_EXECUTABLE ON MACOSX_BUNDLE ON
-    QT_ANDROID_PACKAGE_NAME "io.github.dentenplay5555.pantrypilot")
+    QT_ANDROID_PACKAGE_NAME "io.github.dentenplay5555.pantrypilot"
+    MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.dentenplay5555.pantrypilot"
+    MACOSX_BUNDLE_BUNDLE_NAME "PantryPilot")
 install(TARGETS pantry_gui RUNTIME DESTINATION bin BUNDLE DESTINATION . LIBRARY DESTINATION lib)
 
-if(TARGET Qt6::Test AND NOT ANDROID)
+if(TARGET Qt6::Test AND NOT ANDROID AND NOT IOS)
     qt_add_executable(pantry_gui_tests tests/gui_test.cpp)
     target_link_libraries(pantry_gui_tests PRIVATE pantry_gui_backend Qt6::Test)
     target_compile_definitions(pantry_gui_tests PRIVATE PANTRY_TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/data")

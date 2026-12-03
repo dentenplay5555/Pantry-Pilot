@@ -7,7 +7,12 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # Android ไม่มี SQLite C library ให้ลิงก์ และไม่มี nlohmann_json ในระบบ จึงดึงมา build พร้อมโปรแกรม
-option(PANTRY_BUNDLE_DEPS "Download and build SQLite and nlohmann_json instead of using system packages" ${ANDROID})
+if(ANDROID OR IOS)
+    set(_pantry_bundle_default ON)
+else()
+    set(_pantry_bundle_default OFF)
+endif()
+option(PANTRY_BUNDLE_DEPS "Download and build SQLite and nlohmann_json instead of using system packages" ${_pantry_bundle_default})
 option(PANTRY_BUILD_TESTS "Build the Catch2 unit tests" ON)
 if(PANTRY_BUNDLE_DEPS)
     enable_language(C)  # sqlite3.c
@@ -48,6 +53,7 @@ else()
     message(STATUS "OR-Tools not found: CP-SAT planner will report unavailable")
 endif()
 
+if(NOT IOS)  # CLI ไม่ใช้บน iOS (ต้องมี bundle/ลายเซ็น)
 add_executable(pantry apps/cli/main.cpp)
 target_link_libraries(pantry PRIVATE pantry_core)
 
@@ -58,6 +64,7 @@ add_custom_target(pantry_data ALL
 add_dependencies(pantry pantry_data)
 install(TARGETS pantry RUNTIME DESTINATION bin)
 install(DIRECTORY data/ DESTINATION share/pantry)
+endif()
 
 enable_testing()
 
