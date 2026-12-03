@@ -2,7 +2,7 @@ name: iOS IPA (unsigned)
 on:
   workflow_dispatch:
   push:
-    branches: [feature/ios]
+    branches: [feature/qml-gui, feature/ios]
 jobs:
   ipa:
     runs-on: macos-14
