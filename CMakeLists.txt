@@ -42,6 +42,12 @@ install(TARGETS pantry RUNTIME DESTINATION bin)
 install(DIRECTORY data/ DESTINATION share/pantry)
 
 enable_testing()
+
+option(PANTRY_BUILD_GUI "Build the Qt/QML GUI when Qt 6 is available" ON)
+if(PANTRY_BUILD_GUI)
+    add_subdirectory(apps/gui)
+endif()
+
 add_executable(pantry_tests tests/inventory_test.cpp)
 target_link_libraries(pantry_tests PRIVATE pantry_core Catch2::Catch2WithMain)
 target_compile_definitions(pantry_tests PRIVATE PANTRY_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
