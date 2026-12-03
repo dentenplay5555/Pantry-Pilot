@@ -39,7 +39,7 @@ void import_seeds(const std::string& db_path) {
 }
 std::string database_path() { const char* p=std::getenv("PANTRY_DB"); return p ? p : "pantry.db"; }
 void usage() {
-    std::cerr << "Usage:\n  pantry item add <name> <quantity> <YYYY-MM-DD> [base-unit] | list | rm <name>\n"
+    std::cerr << "Usage:\n  pantry item add <name> <quantity> <YYYY-MM-DD> [base-unit] | list | rm <name> [YYYY-MM-DD]\n"
               << "  pantry price set <name> <pack-size> <satang-per-pack>\n  pantry price list\n"
               << "  pantry recipe list | available\n"
               << "  pantry recipe add <name> <ingredient=quantity[:unit]>... | rm <name>\n"
@@ -67,9 +67,12 @@ int main(int argc, char** argv) {
                 inventory.upsert({name,qty,argv[5],unit}); std::cout<<"Saved "<<name<<' '<<qty<<' '<<unit<<'\n';
             } else if (action=="list" && argc==3) {
                 for (const auto& item:inventory.by_expiry()) std::cout<<item.name<<'\t'<<item.quantity<<' '<<item.unit<<'\t'<<item.expires_on<<'\n';
-            } else if (action=="rm" && argc==4) {
+            } else if (action=="rm" && (argc==4 || argc==5)) {
                 const auto name=pantry::trim(argv[3]);
-                if (inventory.remove(name)) std::cout<<"Removed "<<name<<'\n'; else std::cout<<"Not found: "<<name<<'\n';
+                const bool lot=argc==5;
+                if (lot && !pantry::valid_date(argv[4])) throw std::runtime_error("expiry date must be a valid YYYY-MM-DD date");
+                if (lot ? inventory.remove_lot(name,argv[4]) : inventory.remove(name)) std::cout<<"Removed "<<name<<(lot?std::string(" lot ")+argv[4]:std::string(" (all lots)"))<<'\n';
+                else std::cout<<"Not found: "<<name<<'\n';
             } else { usage(); return 2; }
         } else if (group=="price") {
             pantry::PriceBook prices(db_path);

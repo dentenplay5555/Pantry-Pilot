@@ -33,8 +33,8 @@ Inventory::Inventory(const std::string& database_path) {
             }
         }
         if (!table_exists) {
-            exec(db_, "CREATE TABLE items (name TEXT COLLATE NOCASE PRIMARY KEY NOT NULL, "
-                      "quantity INTEGER NOT NULL CHECK (quantity >= 0), expires_on TEXT NOT NULL, unit TEXT NOT NULL DEFAULT '')",
+            exec(db_, "CREATE TABLE items (name TEXT COLLATE NOCASE NOT NULL, "
+                      "quantity INTEGER NOT NULL CHECK (quantity >= 0), expires_on TEXT NOT NULL, unit TEXT NOT NULL DEFAULT '', PRIMARY KEY(name, expires_on))",
                  "create items table");
         } else {
             normalized.erase(std::remove_if(normalized.begin(), normalized.end(),
@@ -44,13 +44,14 @@ Inventory::Inventory(const std::string& database_path) {
             const bool current = normalized.find("collatenocase") != std::string::npos &&
                 normalized.find("quantityintegernotnullcheck(quantity>=0)") != std::string::npos &&
                 normalized.find("expires_ontextnotnull") != std::string::npos &&
-                normalized.find("unittextnotnulldefault''") != std::string::npos;
+                normalized.find("unittextnotnulldefault''") != std::string::npos &&
+                normalized.find("primarykey(name,expires_on)") != std::string::npos;
             if (!current) {
                 const bool has_unit=normalized.find("unittext")!=std::string::npos;
                 exec(db_, "BEGIN IMMEDIATE", "begin schema migration");
                 try {
-                    exec(db_, "CREATE TABLE items_new (name TEXT COLLATE NOCASE PRIMARY KEY NOT NULL, "
-                              "quantity INTEGER NOT NULL CHECK (quantity >= 0), expires_on TEXT NOT NULL, unit TEXT NOT NULL DEFAULT '')",
+                    exec(db_, "CREATE TABLE items_new (name TEXT COLLATE NOCASE NOT NULL, "
+                      "quantity INTEGER NOT NULL CHECK (quantity >= 0), expires_on TEXT NOT NULL, unit TEXT NOT NULL DEFAULT '', PRIMARY KEY(name, expires_on))",
                          "create migrated items table");
                     exec(db_, has_unit ? "INSERT INTO items_new(name, quantity, expires_on, unit) SELECT name, quantity, expires_on, unit FROM items" :
                                          "INSERT INTO items_new(name, quantity, expires_on, unit) SELECT name, quantity, expires_on, '' FROM items",
@@ -83,6 +84,7 @@ void Inventory::upsert(Item item) {
     if (first >= last) throw std::invalid_argument("item name must not be empty");
     item.name = std::string(first, last);
     if (item.quantity < 0) throw std::invalid_argument("quantity must be non-negative");
+    if (item.quantity > 1'000'000'000'000) throw std::invalid_argument("quantity is too large");
     if (!valid_date(item.expires_on)) throw std::invalid_argument("expiry date must be a valid YYYY-MM-DD date");
     if (item.unit.find_first_not_of(" \t\r\n\f\v") == std::string::npos) item.unit.clear();
     else {
@@ -112,7 +114,7 @@ void Inventory::upsert(Item item) {
         }
     }
     Statement stmt(db_, "INSERT INTO items(name, quantity, expires_on, unit) VALUES(?, ?, ?, ?) "
-                        "ON CONFLICT(name) DO UPDATE SET quantity=excluded.quantity, expires_on=excluded.expires_on, unit=excluded.unit");
+                        "ON CONFLICT(name, expires_on) DO UPDATE SET quantity=MIN(items.quantity+excluded.quantity, 1000000000000), unit=excluded.unit");
     check(db_, sqlite3_bind_text(stmt.get(), 1, item.name.c_str(), -1, SQLITE_TRANSIENT), "bind item name");
     check(db_, sqlite3_bind_int64(stmt.get(), 2, item.quantity), "bind quantity");
     check(db_, sqlite3_bind_text(stmt.get(), 3, item.expires_on.c_str(), -1, SQLITE_TRANSIENT), "bind expiry");
@@ -132,6 +134,18 @@ bool Inventory::remove(std::string_view raw_name) {
     run("DELETE FROM items WHERE name = ?", "remove item");
     if (sqlite3_changes(db_) == 0) return false;
 
+    sql::release_unit_if_unused(db_, name);
+    return true;
+}
+
+bool Inventory::remove_lot(std::string_view raw_name, std::string_view expires_on) {
+    const std::string name = trim(raw_name);
+    const std::string date(expires_on);
+    Statement stmt(db_, "DELETE FROM items WHERE name = ? AND expires_on = ?");
+    check(db_, sqlite3_bind_text(stmt.get(), 1, name.c_str(), -1, SQLITE_TRANSIENT), "bind item name");
+    check(db_, sqlite3_bind_text(stmt.get(), 2, date.c_str(), -1, SQLITE_TRANSIENT), "bind expiry");
+    check(db_, sqlite3_step(stmt.get()), "remove lot");
+    if (sqlite3_changes(db_) == 0) return false;
     sql::release_unit_if_unused(db_, name);
     return true;
 }

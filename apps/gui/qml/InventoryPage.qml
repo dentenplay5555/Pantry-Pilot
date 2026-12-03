@@ -32,7 +32,7 @@ Page {
                 }
                 ToolButton {
                     text: "ลบ"
-                    onClicked: backend.removeItem(modelData.name)
+                    onClicked: backend.removeItem(modelData.name, modelData.expiresOn)
                 }
             }
         }

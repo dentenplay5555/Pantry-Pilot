@@ -62,6 +62,17 @@ private slots:
         QVERIFY(backend->removeRecipe("ไข่ทดสอบ"));
         QVERIFY(find(backend->recipes(), "ไข่ทดสอบ").isEmpty());
     }
+    void lotsAreSeparateAndRemovedIndividually() {
+        QVERIFY(backend->addItem("egg", 6, "2999-01-01", ""));
+        QVERIFY(backend->addItem("egg", 4, "2999-01-05", ""));
+        QVERIFY(backend->addItem("egg", 2, "2999-01-01", ""));  // ล็อตเดิม บวกปริมาณ
+        QCOMPARE(backend->inventory().size(), 2);
+        QCOMPARE(backend->inventory()[0].toMap()["quantity"].toLongLong(), 8);
+        QVERIFY(backend->removeItem("egg", "2999-01-01"));
+        QCOMPARE(backend->inventory().size(), 1);
+        QVERIFY(backend->removeItem("egg"));
+        QVERIFY(backend->inventory().isEmpty());
+    }
     void availableBadge() {
         QVERIFY(backend->addItem("egg", 10, "2999-01-01", ""));
         QVERIFY(find(backend->recipes(), "ไข่ต้ม")["available"].toBool());

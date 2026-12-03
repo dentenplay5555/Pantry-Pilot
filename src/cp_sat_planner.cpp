@@ -5,6 +5,7 @@
 #include <cctype>
 #include <map>
 #include <set>
+#include <vector>
 #include <stdexcept>
 #include <cstdio>
 #ifdef PANTRY_WITH_ORTOOLS
@@ -47,9 +48,10 @@ Plan CpSatPlanner::plan(const PlanRequest& request,const std::vector<Item>& stoc
     if(request.meals<3 || request.meals>7 || request.budget_satang<0) throw std::invalid_argument("plan requires 3-7 meals and a non-negative budget");
     const auto end=plus_days(request.start_date,request.meals-1);
     std::set<std::string> ingredient_set;
-    std::map<std::string,std::int64_t> stock_qty;
-    std::map<std::string,std::string> expiry;
-    for(const auto& i:stock) { auto k=lower_name(i.name); ingredient_set.insert(k); stock_qty[k]+=i.quantity; expiry[k]=i.expires_on; }
+    struct Lot { std::string expires_on; std::int64_t qty; };
+    std::map<std::string,std::vector<Lot>> lots;  // ล็อตของแต่ละวัตถุดิบ (ชื่อ + วันหมดอายุ)
+    for(const auto& i:stock) { auto k=lower_name(i.name); ingredient_set.insert(k); lots[k].push_back({i.expires_on,i.quantity}); }
+    auto total_stock=[&](const std::string& name) { std::int64_t t=0; for(const auto& l:lots[name]) t+=l.qty; return t; };
     std::vector<std::map<std::string,std::int64_t>> needs;
     for(const auto& recipe:recipes) {
         std::map<std::string,std::int64_t> row;
@@ -66,7 +68,8 @@ Plan CpSatPlanner::plan(const PlanRequest& request,const std::vector<Item>& stoc
     for(int r=0;r<(int)recipes.size();++r) { LinearExpr count; for(int m=0;m<request.meals;++m) count+=x[r][m]; model.AddLessOrEqual(count,2); }
 
     std::vector<IntVar> packs(ingredients.size());
-    std::vector<std::vector<IntVar>> from_stock(ingredients.size(),std::vector<IntVar>(request.meals));
+    // from_lot[i][l][m] = ปริมาณที่ดึงจากล็อต l ของวัตถุดิบ i ในมื้อ m
+    std::vector<std::vector<std::vector<IntVar>>> from_lot(ingredients.size());
     std::vector<std::int64_t> pack_price(ingredients.size(),0),pack_size(ingredients.size(),0),unit_value(ingredients.size(),0);
     std::vector<bool> has_price(ingredients.size(),false);
     std::int64_t waste_pool=0;
@@ -79,30 +82,41 @@ Plan CpSatPlanner::plan(const PlanRequest& request,const std::vector<Item>& stoc
         std::int64_t max_packs=pack_size[i]>0 ? max_need/pack_size[i]+1 : 0;
         pack_count_bound+=max_packs;
         packs[i]=model.NewIntVar(operations_research::Domain(0,max_packs));
+        const auto& item_lots=lots[ingredients[i]];
+        from_lot[i].assign(item_lots.size(),std::vector<IntVar>(request.meals));
+        std::vector<LinearExpr> meal_used(request.meals);
+        LinearExpr stock_used;
+        for(int l=0;l<(int)item_lots.size();++l) {
+            LinearExpr lot_used;
+            for(int m=0;m<request.meals;++m) {
+                from_lot[i][l][m]=model.NewIntVar(operations_research::Domain(0,max_need));
+                if(plus_days(request.start_date,m)>item_lots[l].expires_on) model.AddEquality(from_lot[i][l][m],0);
+                meal_used[m]+=from_lot[i][l][m];
+                lot_used+=from_lot[i][l][m];
+            }
+            model.AddLessOrEqual(lot_used,item_lots[l].qty);
+            stock_used+=lot_used;
+            if(item_lots[l].expires_on>=request.start_date && item_lots[l].expires_on<=end) waste_pool+=item_lots[l].qty*unit_value[i];
+        }
+        LinearExpr total_demand;
         for(int m=0;m<request.meals;++m) {
-            from_stock[i][m]=model.NewIntVar(operations_research::Domain(0,max_need));
             LinearExpr demand;
             for(int r=0;r<(int)recipes.size();++r) if(needs[r].contains(ingredients[i])) demand+=needs[r].at(ingredients[i])*x[r][m];
-            model.AddLessOrEqual(from_stock[i][m],demand);
-            if(expiry.contains(ingredients[i]) && plus_days(request.start_date,m)>expiry[ingredients[i]]) model.AddEquality(from_stock[i][m],0);
+            model.AddLessOrEqual(meal_used[m],demand);
+            total_demand+=demand;
         }
-        LinearExpr total_demand,stock_used;
-        for(int r=0;r<(int)recipes.size();++r) if(needs[r].contains(ingredients[i]))
-            for(int m=0;m<request.meals;++m) total_demand+=needs[r].at(ingredients[i])*x[r][m];
-        for(int m=0;m<request.meals;++m) stock_used+=from_stock[i][m];
-        model.AddLessOrEqual(stock_used,stock_qty[ingredients[i]]);
         model.AddLessOrEqual(total_demand,stock_used+pack_size[i]*packs[i]);
         if(pack_size[i]==0) model.AddEquality(packs[i],0);
-        if(expiry.contains(ingredients[i]) && expiry[ingredients[i]]>=request.start_date && expiry[ingredients[i]]<=end)
-            waste_pool+=stock_qty[ingredients[i]]*unit_value[i];
     }
     LinearExpr total_cost;
     for(int i=0;i<(int)ingredients.size();++i) total_cost+=pack_price[i]*packs[i];
     model.AddLessOrEqual(total_cost,request.budget_satang);
     LinearExpr waste;
-    for(int i=0;i<(int)ingredients.size();++i) if(expiry.contains(ingredients[i]) && expiry[ingredients[i]]>=request.start_date && expiry[ingredients[i]]<=end) {
-        LinearExpr used; for(int m=0;m<request.meals;++m) used+=from_stock[i][m];
-        waste+=unit_value[i]*(stock_qty[ingredients[i]]-used);
+    for(int i=0;i<(int)ingredients.size();++i) for(int l=0;l<(int)lots[ingredients[i]].size();++l) {
+        const auto& lot=lots[ingredients[i]][l];
+        if(lot.expires_on<request.start_date || lot.expires_on>end) continue;
+        LinearExpr used; for(int m=0;m<request.meals;++m) used+=from_lot[i][l][m];
+        waste+=unit_value[i]*(lot.qty-used);
     }
     LinearExpr objective;
     LinearExpr primary;
@@ -119,7 +133,7 @@ Plan CpSatPlanner::plan(const PlanRequest& request,const std::vector<Item>& stoc
         Plan failed;
         std::set<std::string> missing;
         for(int i=0;i<(int)ingredients.size();++i) if(!has_price[i])
-            for(const auto& row:needs) if(row.contains(ingredients[i]) && row.at(ingredients[i])*std::min(2,request.meals)>stock_qty[ingredients[i]]) missing.insert(ingredients[i]);
+            for(const auto& row:needs) if(row.contains(ingredients[i]) && row.at(ingredients[i])*std::min(2,request.meals)>total_stock(ingredients[i])) missing.insert(ingredients[i]);
         failed.unpriced_items.assign(missing.begin(),missing.end());
         return failed;
     }
@@ -131,9 +145,11 @@ Plan CpSatPlanner::plan(const PlanRequest& request,const std::vector<Item>& stoc
         if(n>0) out.packs_to_buy.push_back({ingredients[i],n});
         out.cost_satang+=n*pack_price[i];
     }
-    for(int i=0;i<(int)ingredients.size();++i) if(expiry.contains(ingredients[i]) && expiry[ingredients[i]]>=request.start_date && expiry[ingredients[i]]<=end) {
-        std::int64_t used=0; for(int m=0;m<request.meals;++m) used+=SolutionIntegerValue(response,from_stock[i][m]);
-        out.waste_value_satang+=(stock_qty[ingredients[i]]-used)*unit_value[i];
+    for(int i=0;i<(int)ingredients.size();++i) for(int l=0;l<(int)lots[ingredients[i]].size();++l) {
+        const auto& lot=lots[ingredients[i]][l];
+        if(lot.expires_on<request.start_date || lot.expires_on>end) continue;
+        std::int64_t used=0; for(int m=0;m<request.meals;++m) used+=SolutionIntegerValue(response,from_lot[i][l][m]);
+        out.waste_value_satang+=(lot.qty-used)*unit_value[i];
     }
     out.waste_value_satang/=kValueScale;
     out.objective_scaled=objective_scaled(request,out.cost_satang,out.waste_value_satang,waste_pool/kValueScale);

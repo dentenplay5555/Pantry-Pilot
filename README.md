@@ -24,7 +24,7 @@ Google's Linux binary guide lists Fedora 41 as its current Fedora build and only
 ./build/pantry item add egg 6 2026-12-01
 ./build/pantry item add saffron 5 2026-12-01 g
 ./build/pantry item list
-./build/pantry item rm egg
+./build/pantry item rm egg 2026-12-01   # ลบล็อตเดียว (ไม่ใส่วันที่ = ลบทุกล็อตของ egg)
 
 ./build/pantry price list
 ./build/pantry price set egg 10 7200
@@ -37,7 +37,7 @@ Google's Linux binary guide lists Fedora 41 as its current Fedora build and only
 ./build/pantry benchmark
 ```
 
-Quantities use integer base units. Seed units are explicit: eggs and bread use pieces, solids use grams, and liquids use milliliters. Custom ingredients need the unit as the final `item add` argument. The unit is saved with the ingredient and cannot later be changed. Price pack sizes use that same base unit. Prices are integer satang per pack. `price set` records the current date and marks the price as user-confirmed. Unconfirmed seed values are labeled in `price list`; the planner can use them as estimates. Ingredients without a price can be used from stock but cannot be purchased.
+Stock is kept as lots (ingredient + expiry date): adding the same ingredient with a different expiry date creates a new lot, while the same date adds to the existing lot. Planners use the earliest-expiring lot first. Quantities use integer base units. Seed units are explicit: eggs and bread use pieces, solids use grams, and liquids use milliliters. Custom ingredients need the unit as the final `item add` argument. The unit is saved with the ingredient and cannot later be changed. Price pack sizes use that same base unit. Prices are integer satang per pack. `price set` records the current date and marks the price as user-confirmed. Unconfirmed seed values are labeled in `price list`; the planner can use them as estimates. Ingredients without a price can be used from stock but cannot be purchased.
 
 The planner uses one fixed serving size, one inventory expiry date per ingredient, consecutive daily meals, and no more than two uses of a recipe. Greedy picks the meal that consumes the most value from stock expiring during the requested window, then breaks ties by additional purchase cost. CP-SAT minimizes `C/B + W/W0` with integer cross-multiplication (`alpha = beta = 1`), omitting terms with zero denominators. It uses minimum pack count as a tie-breaker after the stated objective. `C` is purchase cost; `W` is the estimated value of inventory expiring during the plan that remains unused; `W0` is the estimated value of that expiring inventory. Newly purchased packs do not expire during the plan.
 

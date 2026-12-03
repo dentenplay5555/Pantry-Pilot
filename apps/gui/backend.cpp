@@ -128,8 +128,11 @@ bool PantryBackend::addItem(const QString& name, qlonglong quantity, const QStri
     });
 }
 
-bool PantryBackend::removeItem(const QString& name) {
-    return guarded("ลบของไม่สำเร็จ", [&] { inventoryDb_->remove(s(name)); });
+bool PantryBackend::removeItem(const QString& name, const QString& expiresOn) {
+    return guarded("ลบของไม่สำเร็จ", [&] {
+        if (expiresOn.isEmpty()) inventoryDb_->remove(s(name));
+        else inventoryDb_->remove_lot(s(name), s(expiresOn));
+    });
 }
 
 bool PantryBackend::setPrice(const QString& name, qlonglong packSize, double bahtValue) {
