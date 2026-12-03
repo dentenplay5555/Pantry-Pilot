@@ -4,6 +4,9 @@ if(NOT Qt6_FOUND)
     return()
 endif()
 qt_standard_project_setup()
+if(COMMAND qt_policy)  # Qt >= 6.5: คง prefix qrc:/<URI>/ แบบเดิม (main.cpp โหลดจาก path นี้)
+    qt_policy(SET QTP0001 OLD)
+endif()
 
 qt_add_library(pantry_gui_backend STATIC backend.cpp backend.h)
 target_include_directories(pantry_gui_backend PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -20,7 +23,7 @@ qt_add_resources(pantry_gui seed PREFIX "/seed" BASE "${CMAKE_SOURCE_DIR}/data"
 target_link_libraries(pantry_gui PRIVATE pantry_gui_backend Qt6::Quick Qt6::QuickControls2)
 set_target_properties(pantry_gui PROPERTIES WIN32_EXECUTABLE ON MACOSX_BUNDLE ON
     QT_ANDROID_PACKAGE_NAME "io.github.dentenplay5555.pantrypilot")
-install(TARGETS pantry_gui RUNTIME DESTINATION bin)
+install(TARGETS pantry_gui RUNTIME DESTINATION bin BUNDLE DESTINATION . LIBRARY DESTINATION lib)
 
 if(TARGET Qt6::Test AND NOT ANDROID)
     qt_add_executable(pantry_gui_tests tests/gui_test.cpp)
