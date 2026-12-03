@@ -5,7 +5,7 @@ on:
     branches: [feature/qml-gui, feature/ios]
 jobs:
   ipa:
-    runs-on: macos-14
+    runs-on: macos-latest
     env:
       QT_VERSION: 6.5.3
     steps:
