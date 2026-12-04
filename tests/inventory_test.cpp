@@ -455,3 +455,35 @@ TEST_CASE("planners draw from the earliest-expiring lot first") {
         CHECK(cp.objective_scaled <= greedy.objective_scaled);
     }
 }
+
+TEST_CASE("consume draws from the earliest-expiring lot and is all-or-nothing") {
+    pantry::Inventory inv;
+    inv.upsert({"egg", 3, "2026-12-03", "piece"});
+    inv.upsert({"egg", 5, "2026-12-09", "piece"});
+    inv.upsert({"egg", 9, "2026-11-30"});  // หมดอายุแล้ว ณ 12-02 ต้องไม่ถูกใช้
+    inv.upsert({"oil", 100, "2027-01-01", "ml"});
+
+    SECTION("success removes emptied lots and spills into the next lot") {
+        CHECK(inv.consume({{"EGG", 4}, {"oil", 10}}, "2026-12-02").empty());
+        const auto items = inv.by_expiry();
+        // เหลือ: egg ล็อตหมดอายุแล้ว 9, egg 12-09 เหลือ 4, oil 90 (ล็อต 12-03 ใช้หมดแล้วถูกลบ)
+        REQUIRE(items.size() == 3);
+        CHECK(items[0].expires_on == "2026-11-30");
+        CHECK(items[1].expires_on == "2026-12-09");
+        CHECK(items[1].quantity == 4);
+        CHECK(items[2].name == "oil");
+        CHECK(items[2].quantity == 90);
+    }
+    SECTION("shortage changes nothing and names the missing ingredients") {
+        const auto missing = inv.consume({{"egg", 9}, {"oil", 10}, {"salt", 1}}, "2026-12-02");
+        CHECK(missing == std::vector<std::string>{"egg", "salt"});  // egg ใช้ได้ 8 (ไม่นับล็อตหมดอายุ)
+        CHECK(inv.by_expiry().size() == 4);
+        CHECK(inv.by_expiry()[1].quantity == 3);
+    }
+    SECTION("duplicate names are summed and bad input is rejected") {
+        CHECK(inv.consume({{"egg", 4}, {"egg", 4}}, "2026-12-02").empty());
+        CHECK(inv.consume({{"egg", 1}}, "2026-12-02").size() == 1);
+        CHECK_THROWS_AS(inv.consume({{"egg", 0}}, "2026-12-02"), std::invalid_argument);
+        CHECK_THROWS_AS(inv.consume({{"egg", 1}}, "soon"), std::invalid_argument);
+    }
+}

@@ -1,3 +1,4 @@
+#include <map>
 #include "pantry/inventory.hpp"
 #include "pantry/util.hpp"
 #include "sqlite_util.hpp"
@@ -148,6 +149,56 @@ bool Inventory::remove_lot(std::string_view raw_name, std::string_view expires_o
     if (sqlite3_changes(db_) == 0) return false;
     sql::release_unit_if_unused(db_, name);
     return true;
+}
+
+std::vector<std::string> Inventory::consume(const std::vector<Ingredient>& needs, std::string_view on_date) {
+    if (!valid_date(on_date)) throw std::invalid_argument("date must be a valid YYYY-MM-DD date");
+    const std::string date(on_date);
+    // รวมวัตถุดิบชื่อซ้ำ (ไม่สนตัวพิมพ์) ก่อนตรวจและหัก
+    std::map<std::string, std::pair<std::string, std::int64_t>> total;
+    for (const auto& need : needs) {
+        const std::string name = trim(need.name);
+        if (name.empty() || need.quantity <= 0) throw std::invalid_argument("need must have a name and a positive quantity");
+        std::string key = name;
+        std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c) { return std::tolower(c); });
+        auto& entry = total[key];
+        entry.first = name;
+        entry.second += need.quantity;
+    }
+    sql::Transaction tx(db_);
+    std::vector<std::string> missing;
+    for (const auto& [key, entry] : total) {
+        Statement sum(db_, "SELECT COALESCE(SUM(quantity), 0) FROM items WHERE name = ? AND expires_on >= ?");
+        sum.bind(1, entry.first);
+        sum.bind(2, date);
+        sum.step();
+        if (sum.integer(0) < entry.second) missing.push_back(entry.first);
+    }
+    if (!missing.empty()) return missing;  // tx ไม่ commit = ไม่เปลี่ยนอะไร
+    for (const auto& [key, entry] : total) {
+        std::int64_t left = entry.second;
+        Statement lots(db_, "SELECT expires_on, quantity FROM items WHERE name = ? AND expires_on >= ? AND quantity > 0 ORDER BY expires_on ASC");
+        lots.bind(1, entry.first);
+        lots.bind(2, date);
+        std::vector<std::pair<std::string, std::int64_t>> rows;
+        while (lots.step() == SQLITE_ROW) rows.emplace_back(lots.text(0), lots.integer(1));
+        for (const auto& [expires_on, quantity] : rows) {
+            if (left <= 0) break;
+            const std::int64_t take = std::min(left, quantity);
+            Statement update(db_, "UPDATE items SET quantity = quantity - ? WHERE name = ? AND expires_on = ?");
+            update.bind(1, take);
+            update.bind(2, entry.first);
+            update.bind(3, expires_on);
+            update.step();
+            left -= take;
+        }
+        Statement cleanup(db_, "DELETE FROM items WHERE name = ? AND quantity = 0");
+        cleanup.bind(1, entry.first);
+        cleanup.step();
+        sql::release_unit_if_unused(db_, entry.first);
+    }
+    tx.commit();
+    return {};
 }
 
 std::vector<Item> Inventory::by_expiry() const {

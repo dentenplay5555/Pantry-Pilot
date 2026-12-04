@@ -45,18 +45,20 @@ ApplicationWindow {
     Popup {
         id: toast
         property string message
+        property bool isError: true
         x: (parent.width - width) / 2
         y: parent.height - height - 90
         width: Math.min(parent.width - 32, 380)
         padding: 14
         closePolicy: Popup.NoAutoClose
-        background: Rectangle { radius: 10; color: "#B3261E" }
+        background: Rectangle { radius: 10; color: toast.isError ? "#B3261E" : "#2E7D32" }
         Label { width: parent.width; text: toast.message; color: "white"; wrapMode: Text.Wrap }
         Timer { id: toastTimer; interval: 4000; onTriggered: toast.close() }
         onOpened: toastTimer.restart()
     }
     Connections {
         target: backend
-        function onErrorOccurred(message) { toast.message = message; toast.open() }
+        function onErrorOccurred(message) { toast.isError = true; toast.message = message; toast.open() }
+        function onNotice(message) { toast.isError = false; toast.message = message; toast.open() }
     }
 }

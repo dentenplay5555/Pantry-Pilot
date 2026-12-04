@@ -19,6 +19,9 @@ public:
     void upsert(Item item);
     bool remove(std::string_view name);                                  // ลบทุกล็อตของวัตถุดิบนี้
     bool remove_lot(std::string_view name, std::string_view expires_on);  // ลบล็อตเดียว
+    // ใช้ของตามรายการ ณ วัน on_date โดยดึงจากล็อตที่หมดอายุก่อน (ข้ามล็อตที่หมดอายุแล้ว) ลบล็อตที่ใช้หมด
+    // ถ้าของไม่พอ จะไม่หักอะไรเลยและคืนรายชื่อวัตถุดิบที่ขาด (ว่าง = สำเร็จ)
+    std::vector<std::string> consume(const std::vector<Ingredient>& needs, std::string_view on_date);
     std::vector<Item> by_expiry() const;
 
 private:
