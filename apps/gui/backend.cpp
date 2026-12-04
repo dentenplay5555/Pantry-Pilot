@@ -1,5 +1,12 @@
 #include "backend.h"
+#include <QClipboard>
 #include <QDir>
+#include <QGuiApplication>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QUrl>
 #include <QFile>
 #include <QRegularExpression>
 #include <QStandardPaths>
@@ -14,6 +21,10 @@
 namespace {
 QString q(const std::string& s) { return QString::fromStdString(s); }
 std::string s(const QString& v) { return v.toStdString(); }
+std::string lower_key(std::string v) {
+    std::ranges::transform(v, v.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return v;
+}
 double baht(std::int64_t satang) { return static_cast<double>(satang) / 100.0; }
 
 int days_between(const std::string& from, const std::string& to) {
@@ -59,6 +70,7 @@ PantryBackend::PantryBackend(QObject* parent) : QObject(parent) {
 
 void PantryBackend::open(const QString& dbPath, const QString& seedDir) {
     dbPath_ = dbPath.isEmpty() ? default_db_path() : dbPath;
+    settings_ = std::make_unique<QSettings>(QFileInfo(dbPath_).absolutePath() + "/settings.ini", QSettings::IniFormat);
     const std::string db = s(dbPath_);
     inventoryDb_ = std::make_unique<pantry::Inventory>(db);
     priceDb_ = std::make_unique<pantry::PriceBook>(db);
@@ -71,6 +83,15 @@ void PantryBackend::open(const QString& dbPath, const QString& seedDir) {
         emit errorOccurred(QString("โหลดข้อมูลตัวอย่างไม่สำเร็จ: ") + e.what());
     }
     refresh();
+}
+
+QString PantryBackend::sheetUrl() const { return settings_ ? settings_->value("sheetUrl").toString() : QString(); }
+
+void PantryBackend::setSheetUrl(const QString& url) {
+    if (!settings_) return;
+    settings_->setValue("sheetUrl", url.trimmed());
+    settings_->sync();
+    emit sheetUrlChanged();
 }
 
 bool PantryBackend::cpsatAvailable() const { return pantry::cp_sat_available(); }
@@ -167,6 +188,89 @@ bool PantryBackend::saveRecipe(const QString& name, const QString& ingredientsTe
     });
 }
 
+bool PantryBackend::cookRecipe(const QString& name) {
+    try {
+        const auto all = recipeDb_->all();
+        const auto recipe = std::ranges::find_if(all, [&](const pantry::Recipe& r) { return QString::compare(q(r.name), name, Qt::CaseInsensitive) == 0; });
+        if (recipe == all.end()) throw std::invalid_argument("ไม่พบสูตร");
+        const auto missing = inventoryDb_->consume(recipe->ingredients, pantry::local_today());
+        if (!missing.empty()) {
+            QStringList names;
+            for (const auto& m : missing) names << q(m);
+            emit errorOccurred(QString("ของไม่พอสำหรับ %1: %2").arg(name, names.join(", ")));
+            return false;
+        }
+    } catch (const std::exception& e) {
+        emit errorOccurred(QString("ทำสูตรไม่สำเร็จ: ") + e.what());
+        return false;
+    }
+    refresh();
+    emit notice(QString("หักของสำหรับ %1 แล้ว").arg(name));
+    return true;
+}
+
+bool PantryBackend::buyPacks(const QString& name, qlonglong packs, qlonglong packSize, const QString& expiresOn) {
+    const bool ok = guarded("บันทึกการซื้อไม่สำเร็จ", [&] {
+        if (packs <= 0 || packSize <= 0 || packs > 1'000'000 || packSize > 1'000'000'000)
+            throw std::invalid_argument("จำนวนแพ็กหรือขนาดแพ็กไม่ถูกต้อง");
+        const std::string ingredient = pantry::trim(s(name));
+        inventoryDb_->upsert({ingredient, packs * packSize, s(expiresOn), recipeDb_->unit_of(ingredient)});
+    });
+    if (ok) emit notice(QString("เพิ่ม %1 เข้าสต็อกแล้ว").arg(name));
+    return ok;
+}
+
+QString PantryBackend::dateAfter(int days) const { return q(pantry::date_after(pantry::local_today(), days)); }
+
+QString PantryBackend::planToTsv(const QVariantMap& plan) const {
+    QStringList lines;
+    lines << QString("PantryPilot\tเริ่ม %1\t%2").arg(plan["startDate"].toString(), plan["method"].toString());
+    lines << "วัน\tเมนู";
+    const QVariantList menus = plan["menus"].toList();
+    for (int i = 0; i < menus.size(); ++i) lines << QString("%1\t%2").arg(i + 1).arg(menus[i].toString());
+    lines << "";
+    lines << "วัตถุดิบ\tแพ็ก\tขนาดแพ็ก\tหน่วย\tราคา/แพ็ก (บาท)\tรวม (บาท)";
+    for (const auto& v : plan["buy"].toList()) {
+        const QVariantMap b = v.toMap();
+        lines << QString("%1\t%2\t%3\t%4\t%5\t%6").arg(b["name"].toString()).arg(b["packs"].toLongLong())
+                     .arg(b["packSize"].toLongLong()).arg(b["unit"].toString())
+                     .arg(b["packBaht"].toDouble(), 0, 'f', 2).arg(b["packs"].toLongLong() * b["packBaht"].toDouble(), 0, 'f', 2);
+    }
+    lines << QString("รวม\t\t\t\t\t%1").arg(plan["costBaht"].toDouble(), 0, 'f', 2);
+    lines << QString("งบ\t\t\t\t\t%1").arg(plan["budgetBaht"].toDouble(), 0, 'f', 2);
+    return lines.join('\n') + '\n';
+}
+
+void PantryBackend::copyText(const QString& text) {
+    if (auto* clipboard = QGuiApplication::clipboard()) clipboard->setText(text);
+    emit notice("คัดลอกแล้ว วางลง Google Sheets ได้เลย");
+}
+
+void PantryBackend::syncToSheet(const QVariantMap& plan) {
+    const QUrl url(sheetUrl());
+    const bool local = url.host() == "127.0.0.1" || url.host() == "localhost";  // http เฉพาะเครื่องตัวเอง (ใช้ทดสอบ)
+    if (!url.isValid() || (url.scheme() != "https" && !(url.scheme() == "http" && local)))
+        return emit errorOccurred("ยังไม่ได้ตั้งลิงก์ Google Sheet (ต้องเป็น https://script.google.com/...)");
+    if (!plan.value("feasible").toBool()) return emit errorOccurred("ยังไม่มีแผนที่ส่งได้");
+    QJsonObject body = QJsonObject::fromVariantMap(plan);
+    body["total"] = plan["costBaht"].toDouble();
+    QNetworkRequest request(url);
+    request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    request.setTransferTimeout(20000);
+    QNetworkReply* reply = network_.post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
+    connect(reply, &QNetworkReply::finished, this, [this, reply] {
+        reply->deleteLater();
+        const QJsonObject answer = QJsonDocument::fromJson(reply->readAll()).object();
+        if (reply->error() != QNetworkReply::NoError)
+            emit errorOccurred("ส่งไป Google Sheet ไม่สำเร็จ: " + reply->errorString());
+        else if (!answer.value("ok").toBool())
+            emit errorOccurred("Google Sheet ตอบกลับไม่ถูกต้อง ตรวจว่า deploy Apps Script เป็น 'Anyone' และคัดลอกลิงก์ถูกต้อง");
+        else
+            emit notice("ส่งแผนไป Google Sheet แล้ว");
+    });
+}
+
 bool PantryBackend::removeRecipe(const QString& name) {
     return guarded("ลบสูตรไม่สำเร็จ", [&] { recipeDb_->remove_recipe(s(name)); });
 }
@@ -182,6 +286,8 @@ void PantryBackend::runPlan(const QString& method, int days, double budgetBaht, 
     auto recipes = recipeDb_->all();
     const std::string db = s(dbPath_);
     const bool cpsat = method == "cpsat";
+    std::map<std::string, std::string> units;  // หน่วยฐานของแต่ละวัตถุดิบ (อ่านที่นี่ เพราะ thread อื่นใช้ connection นี้ไม่ได้)
+    for (const auto& r : recipes) for (const auto& i : r.ingredients) units[lower_key(i.name)] = recipeDb_->unit_of(i.name);
     planning_ = true;
     emit planningChanged();
     watcher_.setFuture(QtConcurrent::run([=]() -> QVariantMap {
@@ -195,12 +301,13 @@ void PantryBackend::runPlan(const QString& method, int days, double budgetBaht, 
                 const auto price = book.find(b.name);
                 buy.push_back(QVariantMap{{"name", q(b.name)}, {"packs", qlonglong(b.quantity)},
                                           {"packSize", qlonglong(price ? price->pack_size : 0)},
+                                          {"unit", q(units.contains(lower_key(b.name)) ? units.at(lower_key(b.name)) : std::string())},
                                           {"packBaht", baht(price ? price->satang_per_pack : 0)}});
             }
             for (const auto& n : plan.unpriced_items) unpriced << q(n);
             return {{"feasible", plan.feasible}, {"menus", menus}, {"buy", buy}, {"unpriced", unpriced},
                     {"costBaht", baht(plan.cost_satang)}, {"wasteBaht", baht(plan.waste_value_satang)},
-                    {"method", QString(cpsat ? "cpsat" : "greedy")}, {"budgetBaht", baht(request.budget_satang)}};
+                    {"method", QString(cpsat ? "cpsat" : "greedy")}, {"startDate", q(request.start_date)}, {"budgetBaht", baht(request.budget_satang)}};
         } catch (const std::exception& e) {
             return {{"error", QString("วางแผนไม่สำเร็จ: ") + e.what()}};
         }

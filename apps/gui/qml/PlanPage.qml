@@ -1,13 +1,21 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
 Page {
     id: page
     property var result: null
+    property var bought: ({})
+    property var pendingBuy: null
+    function askBuy(item) {
+        pendingBuy = item
+        buyDate.text = backend.dateAfter(7)
+        buyDialog.open()
+    }
     Connections {
         target: backend
-        function onPlanFinished(r) { page.result = r }
+        function onPlanFinished(r) { page.result = r; page.bought = ({}) }
     }
     Flickable {
         anchors.fill: parent
@@ -64,7 +72,11 @@ Page {
                     }
                     Repeater {
                         model: page.result && page.result.feasible ? page.result.menus : []
-                        Label { text: "วันที่ " + (index + 1) + ": " + modelData; font.pixelSize: 16 }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Label { Layout.fillWidth: true; text: "วันที่ " + (index + 1) + ": " + modelData; font.pixelSize: 16; wrapMode: Text.Wrap }
+                            ToolButton { text: "ทำแล้ว"; objectName: "cookButton" + index; onClicked: backend.cookRecipe(modelData) }
+                        }
                     }
                     Label {
                         visible: page.result && page.result.feasible
@@ -78,11 +90,20 @@ Page {
                     }
                     Repeater {
                         model: page.result && page.result.feasible ? page.result.buy : []
-                        Label {
-                            text: modelData.name + " × " + modelData.packs + " แพ็ก (" + modelData.packSize + "/แพ็ก, "
-                                  + modelData.packBaht.toFixed(2) + " บาท)"
-                            wrapMode: Text.Wrap
+                        RowLayout {
                             Layout.fillWidth: true
+                            Label {
+                                text: modelData.name + " × " + modelData.packs + " แพ็ก (" + modelData.packSize + "/แพ็ก, "
+                                      + modelData.packBaht.toFixed(2) + " บาท)"
+                                wrapMode: Text.Wrap
+                                Layout.fillWidth: true
+                                opacity: page.bought[modelData.name] ? 0.5 : 1
+                            }
+                            ToolButton {
+                                text: page.bought[modelData.name] ? "ซื้อแล้ว ✓" : "ซื้อแล้ว"
+                                enabled: !page.bought[modelData.name]
+                                onClicked: page.askBuy(modelData)
+                            }
                         }
                     }
                     Label {
@@ -96,6 +117,26 @@ Page {
                         opacity: 0.75
                         text: page.result ? "มูลค่าของใกล้หมดอายุที่เหลือไม่ได้ใช้ " + page.result.wasteBaht.toFixed(2) + " บาท" : ""
                     }
+                    RowLayout {
+                        visible: page.result && page.result.feasible
+                        Layout.fillWidth: true
+                        Button {
+                            Layout.fillWidth: true
+                            text: "คัดลอกเป็นตาราง"
+                            objectName: "copyTableButton"
+                            Material.elevation: 0
+                            onClicked: backend.copyText(backend.planToTsv(page.result))
+                        }
+                        Button {
+                            Layout.fillWidth: true
+                            text: "ส่งไป Google Sheet"
+                            objectName: "sheetButton"
+                            highlighted: true
+                            Material.elevation: 0
+                            onClicked: backend.sheetUrl === "" ? sheetDialog.open() : backend.syncToSheet(page.result)
+                        }
+                        ToolButton { text: "⚙"; objectName: "sheetSettingsButton"; onClicked: sheetDialog.open() }
+                    }
                     Label {
                         visible: page.result && page.result.unpriced.length > 0
                         Layout.fillWidth: true
@@ -106,5 +147,44 @@ Page {
                 }
             }
         }
+    }
+    Dialog {
+        id: buyDialog
+        title: page.pendingBuy ? "ซื้อ " + page.pendingBuy.name + " × " + page.pendingBuy.packs + " แพ็ก" : ""
+        modal: true
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(parent.width - 32, 380)
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        ColumnLayout {
+            width: parent.width
+            Label { text: "วันหมดอายุของที่ซื้อมา"; Layout.fillWidth: true }
+            TextField { id: buyDate; objectName: "buyDate"; Layout.fillWidth: true; placeholderText: "YYYY-MM-DD" }
+        }
+        onAccepted: {
+            const it = page.pendingBuy
+            if (it && backend.buyPacks(it.name, it.packs, it.packSize, buyDate.text)) {
+                const b = page.bought; b[it.name] = true; page.bought = b
+            }
+        }
+    }
+    Dialog {
+        id: sheetDialog
+        title: "ลิงก์ Google Sheet"
+        modal: true
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(parent.width - 32, 380)
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onAboutToShow: sheetField.text = backend.sheetUrl
+        ColumnLayout {
+            width: parent.width
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                font.pixelSize: 13
+                text: "วางลิงก์ Web app ของ Apps Script (https://script.google.com/macros/s/.../exec) ดูวิธีทำที่ apps/sheets/README.md"
+            }
+            TextField { id: sheetField; objectName: "sheetUrlField"; Layout.fillWidth: true; placeholderText: "https://script.google.com/macros/s/.../exec" }
+        }
+        onAccepted: backend.sheetUrl = sheetField.text
     }
 }

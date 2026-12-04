@@ -1,5 +1,10 @@
 #include <QSignalSpy>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
+#include <QRegularExpression>
 #include <QtTest>
 #include "backend.h"
 
@@ -72,6 +77,69 @@ private slots:
         QCOMPARE(backend->inventory().size(), 1);
         QVERIFY(backend->removeItem("egg"));
         QVERIFY(backend->inventory().isEmpty());
+    }
+    void cookingDeductsStockAndRefusesShortage() {
+        QSignalSpy errors(backend, &PantryBackend::errorOccurred);
+        QVERIFY(!backend->cookRecipe("ไข่ต้ม"));  // ยังไม่มีของ
+        QCOMPARE(errors.count(), 1);
+        QVERIFY(backend->addItem("egg", 10, "2999-01-01", ""));
+        QVERIFY(backend->cookRecipe("ไข่ต้ม"));
+        const auto left = find(backend->inventory(), "egg")["quantity"].toLongLong();
+        QVERIFY(left < 10 && left >= 0);
+        QVERIFY(!backend->cookRecipe("เมนูที่ไม่มีจริง"));
+    }
+    void buyingAddsLot() {
+        QSignalSpy errors(backend, &PantryBackend::errorOccurred);
+        QVERIFY(backend->buyPacks("egg", 2, 10, "2999-02-01"));
+        QCOMPARE(find(backend->inventory(), "egg")["quantity"].toLongLong(), 20);
+        QCOMPARE(find(backend->inventory(), "egg")["unit"].toString(), QString("piece"));
+        QVERIFY(!backend->buyPacks("egg", 0, 10, "2999-02-01"));
+        QVERIFY(!backend->buyPacks("egg", 1, 10, "not-a-date"));
+        QCOMPARE(errors.count(), 2);
+        QCOMPARE(backend->dateAfter(0), backend->today());
+    }
+    void planTsvIsPasteableIntoSheets() {
+        QVariantMap plan{{"startDate", "2026-12-03"}, {"method", "greedy"}, {"menus", QVariantList{"ไข่ต้ม", "ผัดผัก"}},
+                         {"buy", QVariantList{QVariantMap{{"name", "egg"}, {"packs", 2}, {"packSize", 10}, {"unit", "piece"}, {"packBaht", 72.0}}}},
+                         {"costBaht", 144.0}, {"budgetBaht", 300.0}};
+        const QStringList lines = backend->planToTsv(plan).split('\n');
+        QVERIFY(lines.contains("1\tไข่ต้ม"));
+        QVERIFY(lines.contains("egg\t2\t10\tpiece\t72.00\t144.00"));
+        QVERIFY(lines.contains("รวม\t\t\t\t\t144.00"));
+    }
+    void sheetSyncPostsJsonAndReportsResult() {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QByteArray received;
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+            QTcpSocket* socket = server.nextPendingConnection();
+            QObject::connect(socket, &QTcpSocket::readyRead, socket, [&received, socket] {
+                received += socket->readAll();
+                const int split = received.indexOf("\r\n\r\n");
+                if (split < 0) return;
+                const int length = QRegularExpression("content-length: (\\d+)", QRegularExpression::CaseInsensitiveOption)
+                                       .match(QString::fromLatin1(received.left(split))).captured(1).toInt();
+                if (received.size() - split - 4 < length) return;
+                const QByteArray body = "{\"ok\":true}";
+                socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+                socket->disconnectFromHost();
+            });
+        });
+        QSignalSpy notices(backend, &PantryBackend::notice);
+        QSignalSpy errors(backend, &PantryBackend::errorOccurred);
+        const QVariantMap plan{{"feasible", true}, {"startDate", "2026-12-03"}, {"method", "greedy"},
+                               {"menus", QVariantList{"ไข่ต้ม"}}, {"buy", QVariantList{}}, {"costBaht", 12.5}, {"budgetBaht", 100.0}};
+        backend->syncToSheet(plan);  // ยังไม่ตั้งลิงก์
+        QCOMPARE(errors.count(), 1);
+        backend->setSheetUrl(QString("http://127.0.0.1:%1/exec").arg(server.serverPort()));
+        backend->syncToSheet(plan);
+        QTRY_COMPARE_WITH_TIMEOUT(notices.count(), 1, 10000);
+        const auto doc = QJsonDocument::fromJson(received.mid(received.indexOf("\r\n\r\n") + 4)).object();
+        QCOMPARE(doc["total"].toDouble(), 12.5);
+        QCOMPARE(doc["menus"].toArray().first().toString(), QString("ไข่ต้ม"));
+        backend->setSheetUrl("http://example.com/exec");  // http ที่ไม่ใช่เครื่องตัวเองต้องถูกปฏิเสธ
+        backend->syncToSheet(plan);
+        QCOMPARE(errors.count(), 2);
     }
     void availableBadge() {
         QVERIFY(backend->addItem("egg", 10, "2999-01-01", ""));

@@ -65,3 +65,9 @@ PANTRY_SCREENSHOT_DIR=shots QT_QPA_PLATFORM=offscreen ./build/apps/gui/pantry_gu
 
 ถ้าไม่พบ Qt 6 จะข้าม GUI อัตโนมัติ (`-DPANTRY_BUILD_GUI=OFF` เพื่อปิดเอง) การวางแผนรันใน thread แยก
 ตัว CP-SAT ใช้ได้เมื่อ build ด้วย OR-Tools เท่านั้น (Android ใช้ Greedy)
+
+### ทำอาหาร / ซื้อของ / ส่งไป Google Sheet
+
+- **ทำแล้ว** (หน้าสูตรและหน้าวางแผน): หักวัตถุดิบจากสต็อกของวันนี้ ใช้ล็อตที่หมดอายุก่อน ถ้าของไม่พอจะไม่หักอะไรเลย
+- **ซื้อแล้ว** (รายการซื้อในหน้าวางแผน): เพิ่มของที่ซื้อเข้าสต็อกเป็นล็อตใหม่ โดยกรอกวันหมดอายุ
+- **คัดลอกเป็นตาราง / ส่งไป Google Sheet**: ดูวิธีตั้งค่า Apps Script ที่ [apps/sheets/README.md](apps/sheets/README.md)

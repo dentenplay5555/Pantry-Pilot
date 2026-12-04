@@ -32,6 +32,7 @@ Page {
                     }
                     Label { Layout.fillWidth: true; text: modelData.text; wrapMode: Text.Wrap; opacity: 0.75 }
                 }
+                ToolButton { visible: modelData.available; text: "ทำแล้ว"; onClicked: backend.cookRecipe(modelData.name) }
                 ToolButton {
                     text: "แก้"
                     onClicked: { rName.text = modelData.name; rText.text = modelData.editText; dialog.open() }

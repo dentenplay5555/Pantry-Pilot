@@ -1,4 +1,4 @@
-find_package(Qt6 6.4 QUIET COMPONENTS Quick QuickControls2 Concurrent Test)
+find_package(Qt6 6.4 QUIET COMPONENTS Quick QuickControls2 Concurrent Network Test)
 if(NOT Qt6_FOUND)
     message(STATUS "Qt 6 not found: GUI disabled")
     return()
@@ -10,7 +10,7 @@ endif()
 
 qt_add_library(pantry_gui_backend STATIC backend.cpp backend.h)
 target_include_directories(pantry_gui_backend PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(pantry_gui_backend PUBLIC pantry_core Qt6::Core Qt6::Concurrent)
+target_link_libraries(pantry_gui_backend PUBLIC pantry_core Qt6::Core Qt6::Gui Qt6::Network Qt6::Concurrent)
 
 qt_add_executable(pantry_gui main.cpp)
 qt_add_qml_module(pantry_gui
