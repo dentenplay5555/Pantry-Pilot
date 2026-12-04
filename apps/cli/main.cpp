@@ -25,21 +25,6 @@ long long parse_integer(const char* value, bool positive = false) {
         throw std::runtime_error(positive ? "value must be a positive integer" : "value must be a non-negative integer");
     return result;
 }
-bool valid_date(const std::string& value) {
-    if (value.size() != 10 || value[4] != '-' || value[7] != '-') return false;
-    int y=0,m=0,d=0;
-    auto parse=[](const char* b,const char* e,int& n){ auto [p,ec]=std::from_chars(b,e,n); return ec==std::errc{}&&p==e; };
-    if (!parse(value.data(),value.data()+4,y)||!parse(value.data()+5,value.data()+7,m)||!parse(value.data()+8,value.data()+10,d)) return false;
-    return std::chrono::year_month_day{std::chrono::year{y},std::chrono::month{static_cast<unsigned>(m)},std::chrono::day{static_cast<unsigned>(d)}}.ok();
-}
-std::string date_after(const std::string& value,int offset) {
-    const auto date=std::chrono::year_month_day{std::chrono::year{std::stoi(value.substr(0,4))},
-        std::chrono::month{static_cast<unsigned>(std::stoi(value.substr(5,2)))},
-        std::chrono::day{static_cast<unsigned>(std::stoi(value.substr(8,2)))}};
-    const auto result=std::chrono::year_month_day{std::chrono::sys_days{date}+std::chrono::days{offset}};
-    char out[11]; std::snprintf(out,sizeof(out),"%04d-%02u-%02u",int(result.year()),unsigned(result.month()),unsigned(result.day()));
-    return out;
-}
 // นำเข้า seed แบบ insert-only ก่อนทุกคำสั่ง (ข้อมูลที่ผู้ใช้แก้ไม่ถูกเขียนทับ)
 // ถ้าหาโฟลเดอร์ data ไม่เจอ จะใช้ข้อมูลที่มีในฐานข้อมูลต่อไป
 void import_seeds(const std::string& db_path) {
@@ -54,7 +39,7 @@ void import_seeds(const std::string& db_path) {
 }
 std::string database_path() { const char* p=std::getenv("PANTRY_DB"); return p ? p : "pantry.db"; }
 void usage() {
-    std::cerr << "Usage:\n  pantry item add <name> <quantity> <YYYY-MM-DD> [base-unit] | list | rm <name>\n"
+    std::cerr << "Usage:\n  pantry item add <name> <quantity> <YYYY-MM-DD> [base-unit] | list | rm <name> [YYYY-MM-DD]\n"
               << "  pantry price set <name> <pack-size> <satang-per-pack>\n  pantry price list\n"
               << "  pantry recipe list | available\n"
               << "  pantry recipe add <name> <ingredient=quantity[:unit]>... | rm <name>\n"
@@ -75,16 +60,19 @@ int main(int argc, char** argv) {
                 const std::string name=pantry::trim(argv[3]);
                 if (name.empty()) throw std::runtime_error("item name must not be empty");
                 const auto qty=parse_integer(argv[4]);
-                if (!valid_date(argv[5])) throw std::runtime_error("expiry date must be a valid YYYY-MM-DD date");
+                if (!pantry::valid_date(argv[5])) throw std::runtime_error("expiry date must be a valid YYYY-MM-DD date");
                 const pantry::RecipeRepository recipes(db_path);
                 const std::string unit=argc==7?argv[6]:recipes.unit_of(name);
                 if(unit.empty()) throw std::runtime_error("base unit required for this ingredient; pass it as the final argument");
                 inventory.upsert({name,qty,argv[5],unit}); std::cout<<"Saved "<<name<<' '<<qty<<' '<<unit<<'\n';
             } else if (action=="list" && argc==3) {
                 for (const auto& item:inventory.by_expiry()) std::cout<<item.name<<'\t'<<item.quantity<<' '<<item.unit<<'\t'<<item.expires_on<<'\n';
-            } else if (action=="rm" && argc==4) {
+            } else if (action=="rm" && (argc==4 || argc==5)) {
                 const auto name=pantry::trim(argv[3]);
-                if (inventory.remove(name)) std::cout<<"Removed "<<name<<'\n'; else std::cout<<"Not found: "<<name<<'\n';
+                const bool lot=argc==5;
+                if (lot && !pantry::valid_date(argv[4])) throw std::runtime_error("expiry date must be a valid YYYY-MM-DD date");
+                if (lot ? inventory.remove_lot(name,argv[4]) : inventory.remove(name)) std::cout<<"Removed "<<name<<(lot?std::string(" lot ")+argv[4]:std::string(" (all lots)"))<<'\n';
+                else std::cout<<"Not found: "<<name<<'\n';
             } else { usage(); return 2; }
         } else if (group=="price") {
             pantry::PriceBook prices(db_path);
@@ -170,9 +158,9 @@ int main(int argc, char** argv) {
             const std::vector<std::pair<std::string,std::vector<pantry::Item>>> cases={
                 {"empty-stock",{}},
                 {"near-expiry",{{"egg",4,start},{"rice",400,start}}},
-                {"protein-vegetables",{{"chicken",300,start},{"vegetables",250,start},{"potato",200,date_after(start,3)}}},
+                {"protein-vegetables",{{"chicken",300,start},{"vegetables",250,start},{"potato",200,pantry::date_after(start,3)}}},
                 {"low-budget",{{"egg",2,start},{"rice",250,start}}},
-                {"well-stocked",{{"egg",8,date_after(start,2)},{"rice",1000,date_after(start,3)},{"chicken",500,date_after(start,4)},{"oil",100,date_after(start,4)},{"potato",400,date_after(start,2)},{"vegetables",300,date_after(start,2)}}}
+                {"well-stocked",{{"egg",8,pantry::date_after(start,2)},{"rice",1000,pantry::date_after(start,3)},{"chicken",500,pantry::date_after(start,4)},{"oil",100,pantry::date_after(start,4)},{"potato",400,pantry::date_after(start,2)},{"vegetables",300,pantry::date_after(start,2)}}}
             };
             std::cout<<"scenario\tplanner\tfeasible\tcost_baht\twaste_baht\tZ_scaled\truntime_ms\n";
             for(std::size_t i=0;i<cases.size();++i) {

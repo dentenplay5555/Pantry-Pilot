@@ -8,6 +8,7 @@
 #include <map>
 #include <set>
 #include <stdexcept>
+#include <vector>
 
 namespace pantry {
 namespace {
@@ -64,9 +65,31 @@ Plan GreedyPlanner::plan(const PlanRequest& request,const std::vector<Item>& sto
     if (request.meals<3 || request.meals>7 || request.budget_satang<0) throw std::invalid_argument("plan requires 3-7 meals and a non-negative budget");
     (void)add_days(request.start_date,request.meals-1);
     Plan result;
-    std::map<std::string,std::int64_t> old_left, bought_left, packs;
-    std::map<std::string,std::string> expiry;
-    for (const auto& item:stock) { auto k=lower(item.name); old_left[k]+=item.quantity; expiry[k]=item.expires_on; }
+    // ของในสต็อกเก็บเป็นล็อตเรียงตามวันหมดอายุ ใช้ล็อตที่หมดก่อนก่อน (FEFO)
+    struct Lot { std::string expires_on; std::int64_t left; };
+    std::map<std::string,std::vector<Lot>> lots;
+    std::map<std::string,std::int64_t> bought_left, packs;
+    for (const auto& item:stock) lots[lower(item.name)].push_back({item.expires_on,item.quantity});
+    for (auto& [name,list]:lots) std::stable_sort(list.begin(),list.end(),[](const Lot& a,const Lot& b){return a.expires_on<b.expires_on;});
+    const auto plan_end=add_days(request.start_date,request.meals-1);
+    struct Draw { std::int64_t used=0, score=0; };
+    // ดึงของจากล็อตที่ยังไม่หมดอายุ ณ วัน date จำนวนไม่เกิน need; commit=false คือแค่คำนวณ
+    auto draw=[&](const std::string& name,const std::string& date,std::int64_t need,bool commit) {
+        Draw out;
+        const auto value=scaled_unit_value(prices,name);
+        for(auto& lot:lots[name]) {
+            if(need<=0) break;
+            if(lot.left<=0 || lot.expires_on<date) continue;
+            const auto take=std::min(lot.left,need);
+            if(lot.expires_on<=plan_end) {
+                const auto urgency=std::max(1,request.meals-day_distance(request.start_date,lot.expires_on));
+                out.score+=take*value*urgency;
+            }
+            out.used+=take; need-=take;
+            if(commit) lot.left-=take;
+        }
+        return out;
+    };
     std::map<std::string,int> uses;
     for(int meal=0;meal<request.meals;++meal) {
         const auto date=add_days(request.start_date,meal);
@@ -79,14 +102,9 @@ Plan GreedyPlanner::plan(const PlanRequest& request,const std::vector<Item>& sto
             std::int64_t extra=0,score=0;
             bool possible=true;
             for(const auto& [name,need]:aggregate(recipe)) {
-                const bool old_valid=old_left[name]>0 && expiry[name]>=date;
-                const auto old=old_valid?old_left[name]:0;
-                const auto use_old=std::min(old,need);
-                const auto plan_end=add_days(request.start_date,request.meals-1);
-                if(old_valid && expiry[name]<=plan_end) {
-                    const auto urgency=std::max(1,request.meals-day_distance(request.start_date,expiry[name]));
-                    score+=use_old*scaled_unit_value(prices,name)*urgency;
-                }
+                const auto drawn=draw(name,date,need,false);
+                const auto use_old=drawn.used;
+                score+=drawn.score;
                 const auto from_bought=std::min(bought_left[name],need-use_old);
                 const auto remaining=need-use_old-from_bought;
                 if(remaining>0) {
@@ -103,8 +121,7 @@ Plan GreedyPlanner::plan(const PlanRequest& request,const std::vector<Item>& sto
         if(best==recipes.size()) { result.unpriced_items.assign(missing_prices.begin(),missing_prices.end()); return result; }
         const auto& recipe=recipes[best];
         for(const auto& [name,need]:aggregate(recipe)) {
-            const auto old=old_left[name]>0 && expiry[name]>=date ? old_left[name] : 0;
-            const auto use_old=std::min(old,need); old_left[name]-=use_old;
+            const auto use_old=draw(name,date,need,true).used;
             const auto use_bought=std::min(bought_left[name],need-use_old); bought_left[name]-=use_bought;
             const auto remaining=need-use_old-use_bought;
             if(remaining>0) {
@@ -117,8 +134,8 @@ Plan GreedyPlanner::plan(const PlanRequest& request,const std::vector<Item>& sto
         result.menus.push_back(recipe.name); ++uses[recipe.name];
     }
     const auto end=add_days(request.start_date,request.meals-1);
-    for(const auto& item:stock) if(item.expires_on>=request.start_date && item.expires_on<=end)
-        result.waste_value_satang+=old_left[lower(item.name)]*scaled_unit_value(prices,item.name);
+    for(const auto& [name,list]:lots) for(const auto& lot:list) if(lot.expires_on>=request.start_date && lot.expires_on<=end)
+        result.waste_value_satang+=lot.left*scaled_unit_value(prices,name);
     result.waste_value_satang/=kValueScale;
     for(const auto& [name,count]:packs) result.packs_to_buy.push_back({name,count});
     result.objective_scaled=objective_scaled(request,result.cost_satang,result.waste_value_satang,pool_value(request,stock,prices));
