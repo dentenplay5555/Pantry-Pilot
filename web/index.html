@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f4f0e6">
+    <meta name="description" content="Plan meals around the food you have and use ingredients before they expire.">
+    <title>PantryPilot | A calmer kitchen</title>
+    <link rel="stylesheet" href="./styles.css">
+    <script src="./app.js" defer></script>
+  </head>
+  <body>
+    <header class="site-header">
+      <a class="brand" href="./index.html" aria-label="PantryPilot kitchen">
+        <span>PantryPilot</span>
+      </a>
+      <p class="header-note">A little less waste, one meal at a time.</p>
+      <button class="text-button" id="settings-open" type="button">Sheet settings</button>
+    </header>
+
+    <div class="app-shell">
+      <nav class="primary-nav" aria-label="Main navigation">
+        <button class="nav-item is-active" type="button" data-tab="kitchen" aria-current="page">Kitchen</button>
+        <button class="nav-item" type="button" data-tab="prices">Prices</button>
+        <button class="nav-item" type="button" data-tab="recipes">Recipes</button>
+        <button class="nav-item" type="button" data-tab="planner">Meal plan</button>
+      </nav>
+      <main id="app-main" tabindex="-1" aria-live="polite">
+        <div class="loading-state" role="status">
+          <div class="loading-still-life" aria-hidden="true"><span class="loading-plate"><i></i><b></b><em></em></span><span class="loading-leaf"></span></div>
+          <div class="loading-copy"><p class="eyebrow">PANTRYPILOT</p><h1>Setting the table.</h1><p>Gathering your recipes and pack prices.</p></div>
+        </div>
+      </main>
+    </div>
+
+    <footer class="storage-note">Your pantry data stays in this browser.</footer>
+
+    <dialog id="item-dialog" class="form-dialog">
+      <form id="item-form" method="dialog">
+        <div class="dialog-heading"><div><p class="eyebrow">YOUR KITCHEN</p><h2>Add an ingredient</h2></div><button class="close-button" type="button" data-close="item-dialog" aria-label="Close">×</button></div>
+        <label>Ingredient name<input name="name" required maxlength="60" autocomplete="off" placeholder="e.g. eggs"></label>
+        <div class="form-row"><label>Quantity<input name="quantity" type="number" min="1" step="1" required></label><label>Base unit<input name="unit" required maxlength="12" placeholder="piece, g, ml"></label></div>
+        <label>Expiry date<input name="expiresOn" type="date" required></label>
+        <div class="dialog-actions"><button class="button button-quiet" type="button" data-close="item-dialog">Cancel</button><button class="button button-primary" type="submit">Save to pantry</button></div>
+      </form>
+    </dialog>
+
+    <dialog id="price-dialog" class="form-dialog">
+      <form id="price-form" method="dialog">
+        <div class="dialog-heading"><div><p class="eyebrow">PRICE BOOK</p><h2>Update a pack price</h2></div><button class="close-button" type="button" data-close="price-dialog" aria-label="Close">×</button></div>
+        <label>Ingredient<input name="name" required maxlength="60" list="ingredient-options" autocomplete="off"></label>
+        <datalist id="ingredient-options"></datalist>
+        <div class="form-row"><label>Pack size<input name="packSize" type="number" min="1" step="1" required></label><label>Price in baht<input name="baht" type="number" min="0" step="0.01" required></label></div>
+        <p class="field-hint">Prices you enter are marked as confirmed.</p>
+        <div class="dialog-actions"><button class="button button-quiet" type="button" data-close="price-dialog">Cancel</button><button class="button button-primary" type="submit">Save price</button></div>
+      </form>
+    </dialog>
+
+    <dialog id="recipe-dialog" class="form-dialog">
+      <form id="recipe-form" method="dialog">
+        <div class="dialog-heading"><div><p class="eyebrow">RECIPE BOOK</p><h2>Add a recipe</h2></div><button class="close-button" type="button" data-close="recipe-dialog" aria-label="Close">×</button></div>
+        <label>Recipe name<input name="name" required maxlength="80" autocomplete="off"></label>
+        <label>Ingredients<textarea name="ingredients" required rows="4" placeholder="egg=2, oil=10:ml"></textarea></label>
+        <p class="field-hint">Separate ingredients with commas. Add :unit when introducing an ingredient without a base unit.</p>
+        <div class="dialog-actions"><button class="button button-quiet" type="button" data-close="recipe-dialog">Cancel</button><button class="button button-primary" type="submit">Save recipe</button></div>
+      </form>
+    </dialog>
+
+    <dialog id="settings-dialog" class="form-dialog">
+      <form id="settings-form" method="dialog">
+        <div class="dialog-heading"><div><p class="eyebrow">OPTIONAL CONNECTION</p><h2>Google Sheets</h2></div><button class="close-button" type="button" data-close="settings-dialog" aria-label="Close">×</button></div>
+        <p class="dialog-copy">Paste the deployed Apps Script web app URL to send meal plans to your PantryPilot sheet.</p>
+        <label>Apps Script URL<input name="sheetUrl" type="url" placeholder="https://script.google.com/macros/s/…/exec"></label>
+        <div class="dialog-actions"><button class="button button-quiet" type="button" data-close="settings-dialog">Cancel</button><button class="button button-primary" type="submit">Save setting</button></div>
+      </form>
+    </dialog>
+
+    <dialog id="purchase-dialog" class="form-dialog">
+      <form id="purchase-form" method="dialog">
+        <div class="dialog-heading"><div><p class="eyebrow">SHOPPING LIST</p><h2 id="purchase-title">Add purchase to pantry</h2></div><button class="close-button" type="button" data-close="purchase-dialog" aria-label="Close">×</button></div>
+        <p class="dialog-copy" id="purchase-copy"></p>
+        <label>Expiry date for this purchase<input name="expiresOn" type="date" required></label>
+        <div class="dialog-actions"><button class="button button-quiet" type="button" data-close="purchase-dialog">Cancel</button><button class="button button-primary" type="submit">Add to pantry</button></div>
+      </form>
+    </dialog>
+    <div class="toast-region" id="toast-region" role="status" aria-live="polite"></div>
+  </body>
+</html>
